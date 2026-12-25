@@ -2,7 +2,9 @@
 import { $, ACT, drag, esc, fitCanvas, ib, isDbl, mix, put, touchPan } from './dom';
 import { S, commit, draw, edit, findClip, paint, snapshot, touch } from './state';
 import { C } from './look';
+import { ic } from './icons';
 import { fxHead } from './fxui';
+import { TOOLS, isLuck, luckHead, slim } from './luckui';
 import * as PL from './player';
 import { COLORS, clamp, r5, type Clip, type Note, type Track } from '../core/model';
 import { clipEnd, quantize, sortNotes } from '../core/edit';
@@ -23,7 +25,7 @@ const nx = (c: Clip, n: Note): number => c.at + n.t - c.off;
 
 export function drawRoll(): void {
   const o = cur(), sel = S.notes.size;
-  put($('#lowbar'), `<div class="tabs" role="tablist">${[['roll', 'ピアノロール'], ['fx', 'エフェクト'], ['mix', 'ミキサー']].map(([v, t]) => `<button data-a="low" data-v="${v}" data-k="low:${v}" class="${S.low === v ? 'on' : ''}" role="tab" aria-selected="${S.low === v}">${t}</button>`).join('')}</div>` + (S.low === 'fx' ? fxHead() : S.low !== 'roll' || !o ? '' :
+  put($('#lowbar'), `<div class="tabs" role="tablist">${[['roll', 'ピアノロール'], ['fx', 'エフェクト'], ['mix', 'ミキサー'], ...TOOLS].map(([v, t, i]) => `<button data-a="low" data-v="${v}" data-k="low:${v}" class="${S.low === v ? 'on' : ''}" role="tab" aria-selected="${S.low === v}">${i ? ic(i, 15) : ''}${t}</button>`).join('')}</div>` + (S.low === 'fx' ? fxHead() : isLuck() ? (slim() ? '' : luckHead()) : S.low !== 'roll' || !o ? '' :
     `<b class="cn">${esc(o.tr.name)}</b><span class="sp"></span>${ib('sel', '選択', 'tool', 'sel', { on: S.tool === 'sel' })}${ib('pen', '鉛筆', 'tool', 'pen', { on: S.tool === 'pen' })}<span class="sp"></span>${ib('magnet', 'グリッドにそろえる', 'snap', '', { on: S.snap })}<select id="grid" title="グリッド" aria-label="グリッド">${GRIDS.map((g) => `<option value="${g[0]}"${g[0] === S.grid ? ' selected' : ''}>${g[1]}</option>`).join('')}</select>${ib('quant', 'クオンタイズ', 'quant')}<span class="sp"></span>${ib('dup', '複製', 'ntDup', '', { off: !sel })}${ib('trash', '削除', 'ntDel', '', { off: !sel })}<div class="g"></div>${ib('zout', '縮小', 'rzout')}${ib('zin', '拡大', 'rzin')}${ib('fit', '全体を表示', 'rfit')}`));
   $('#roll').hidden = S.low !== 'roll'; $('#mixer').hidden = S.low !== 'mix';
   if (S.low === 'roll') paintRoll();

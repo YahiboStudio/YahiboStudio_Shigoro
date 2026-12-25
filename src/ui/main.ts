@@ -7,6 +7,7 @@ import { GROUPS, instIcon, instName } from './insts';
 import { clipOps, drawTimeline, follow, initTimeline, movePlayhead, paintTimeline, setOnView, wheel } from './timeline';
 import { drawRoll, followRoll, initRoll, moveRollHead, noteOps, paintRoll } from './roll';
 import { animated, delPoint, drawFx, fxBar, fxList, initFx, moveFx, newIds, paintFx } from './fxui';
+import { drawLuck, initLuck, isLuck, luckBar, moveLuck, paintLuck, quiet, rollNow, sizeLuck } from './luckui';
 import { applyLook, watchLook } from './look';
 import { drawMixer, meter, moveMeters } from './mixer';
 import { flush, openPath, openText, restore, save } from './files';
@@ -23,7 +24,7 @@ const dbText = (d: number): string => (d <= MIN_DB ? '−∞ dB' : `${d > 0 ? '+
 const sec = (s: number): string => (s < 1 ? Math.round(s * 1000) + ' ms' : s.toFixed(2) + ' 秒');
 const lp = (x: number, a: number, b: number): number => Math.log(clamp(x, a, b) / a) / Math.log(b / a), lv = (p: number, a: number, b: number): number => +(a * Math.pow(b / a, p)).toPrecision(3);
 setBars((id): Bar | null => {
-  const [k, i, q] = id.split(':'); if (k === 'fx') return fxBar(i, q);
+  const [k, i, q] = id.split(':'); if (k === 'fx') return fxBar(i, q); if (k === 'lk') return luckBar(i);
   if (id === 'vol:master') { return { name: '全体の音量', pos: () => vPos(S.song.master.vol), set: (p) => { S.song.master.vol = vDb(p); }, def: vPos(0), step: 0.012, text: () => dbText(S.song.master.vol) }; }
   const t = track(i); if (!t) return null; const T = () => track(i) || t;
   const I = instOf(t.inst), at = I.a || 0.002, rl = I.r || 0.1;
@@ -53,8 +54,8 @@ setDraw(() => {
   put($('#meta'), `<label class="cell"><small>テンポ</small><input id="bpm" class="big" type="number" min="20" max="400" step="0.01" value="${s.bpm}"></label><label class="cell"><small>拍子</small><select id="sig" class="big">${sigs.map((x) => `<option${x === sg ? ' selected' : ''}>${x}</option>`).join('')}</select></label><label class="cell"><small>キー</small><select id="key" class="big">${[0, 1].map((m) => NOTES.map((x, r) => `<option value="${r}|${m}"${r === s.key.root && !!m === s.key.minor ? ' selected' : ''}>${x} ${m ? 'マイナー' : 'メジャー'}</option>`).join('')).join('')}</select></label>`);
   put($('#trans'), `${ib('start', '先頭へ', 'start', '', { s: 20 })}<button class="play" data-a="play" data-k="play" title="${PL.playing() ? '停止' : '再生'}" aria-label="${PL.playing() ? '停止' : '再生'}">${ic(PL.playing() ? 'stop' : 'play', 26)}</button>${ib('loop', 'ループ', 'loop', '', { on: s.loop.on, s: 20 })}${ib('met', 'メトロノーム', 'metro', '', { on: S.metro, s: 20 })}`);
   document.body.dataset.side = S.side; $('#low').style.height = S.lowH + 'px';
-  drawTimeline(); drawRoll(); drawFx(); drawMixer(); PL.syncGains(); footer();
-}, () => { paintTimeline(); paintRoll(); paintFx(); PL.syncGains(); });
+  drawTimeline(); drawRoll(); drawFx(); drawMixer(); drawLuck(); PL.syncGains(); footer();
+}, () => { paintTimeline(); paintRoll(); paintFx(); paintLuck(); PL.syncGains(); });
 
 /* ---------- 位置・メーター ---------- */
 let dieKey = '';
@@ -75,13 +76,13 @@ function frame(ts: number): void {
   if (PL.playing()) { follow(); followRoll(); movePlayhead(); moveRollHead(); footer(); }
   const m = meter(''); if (m.db > peakDb || ts - peakT > 1500) { peakDb = m.db; peakT = ts; }
   $('#mtr').style.setProperty('--k', m.k * 100 + '%');
-  if (PL.playing() || m.k > 0) heard = ts; if (ts - heard < 1200) moveFx();
-  const b = PL.position(); if (b !== posL) { posL = b; animated().forEach(syncBar); if (!PL.playing()) { moveFx(true); if (S.fxv === 'knob') paintFx(); } }
+  if (PL.playing() || m.k > 0) heard = ts; if (ts - heard < 1200) moveFx(); moveLuck();
+  const b = PL.position(); if (b !== posL) { posL = b; animated().forEach(syncBar); if (!PL.playing()) { moveFx(true); if (S.fxv === 'knob') paintFx(); if (isLuck()) drawLuck(); } }
   $('#mdb').textContent = peakDb > -60 ? dbText(Math.round(peakDb * 10) / 10) : '−∞ dB'; $('#mdb').classList.toggle('over', peakDb > 0); moveMeters();
 }
 
 /* ---------- 操作 ---------- */
-const toggle = (): void => { if (PL.playing()) PL.stop(); else PL.play().then(draw, (e) => toast('再生できませんでした：' + errText(e), true)); };
+const toggle = (): void => { if (PL.listening() >= 0) { quiet(); draw(); return; } if (PL.playing()) PL.stop(); else PL.play().then(draw, (e) => toast('再生できませんでした：' + errText(e), true)); };
 const side = (k: 'left' | 'right') => () => { S.side = S.side === k ? '' : k; draw(); };
 Object.assign(ACT, {
   undo, redo, play: toggle, sideL: side('left'), sideR: side('right'), sideX: () => { S.side = ''; draw(); },
@@ -126,7 +127,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === ' ') { if (!e.repeat) toggle(); }
   else if (e.key === 'Home') ACT.start('', el); else if (e.key === 'Escape') { if (!escDrag()) { if (S.side) S.side = ''; S.clips.clear(); S.notes.clear(); draw(); } }
   else if (e.key === 'Delete' || e.key === 'Backspace') op.del();
-  else if (k === 'l') ACT.loop('', el); else if (k === 'm') ACT.metro('', el); else if (k === 'b') { S.tool = S.tool === 'pen' ? 'sel' : 'pen'; draw(); }
+  else if (k === 'l') ACT.loop('', el); else if (k === 'm') ACT.metro('', el); else if (k === 'r' && isLuck()) { if (!e.repeat) rollNow(); } else if (k === 'b') { S.tool = S.tool === 'pen' ? 'sel' : 'pen'; draw(); }
   else if (/^arrow/.test(k)) { const dx = k === 'arrowright' ? 1 : k === 'arrowleft' ? -1 : 0, dy = k === 'arrowup' ? 1 : k === 'arrowdown' ? -1 : 0; if (op === noteOps) noteOps.move(dx, dy * (e.shiftKey ? 12 : 1)); else if (dx) clipOps.move(dx); else hit = false; }
   else hit = false;
   if (hit) e.preventDefault();
@@ -144,9 +145,9 @@ $('#split').addEventListener('pointerdown', (e) => {
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) await openText(f.name, await f.text()); });
 
-applyLook(); watchLook(draw); PL.setOnStop(draw); PL.setOnFail((e) => toast('エフェクトを使えません：' + errText(e), true)); initBars(); initTimeline(); initRoll(); initFx();
+applyLook(); watchLook(draw); PL.setOnStop(draw); PL.setOnFail((e) => toast('エフェクトを使えません：' + errText(e), true)); initBars(); initTimeline(); initRoll(); initFx(); initLuck();
 setOnView(() => { if (S.fxv === 'auto') paintFx(); }); $('#fxcv').addEventListener('wheel', (e) => { if (S.fxv === 'auto') wheel(e); }, { passive: false });
-new ResizeObserver(() => paint()).observe($('#lanebox')); new ResizeObserver(() => paintRoll()).observe($('#roll')); new ResizeObserver(() => paintFx()).observe($('#fxg'));
+new ResizeObserver(() => paint()).observe($('#lanebox')); new ResizeObserver(() => paintRoll()).observe($('#roll')); new ResizeObserver(() => paintFx()).observe($('#fxg')); new ResizeObserver(sizeLuck).observe($('#lkm'));
 S.lowH = Math.min(S.lowH, Math.round(innerHeight * 0.38)); S.tr = S.song.tracks[0].id;
 document.addEventListener('visibilitychange', () => { if (document.hidden) void flush(); }); addEventListener('pagehide', () => void flush());
 if (matchMedia('(pointer: coarse)').matches) S.roll.rh = 20;

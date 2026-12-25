@@ -14,7 +14,7 @@ interface Chain extends Rack { in: GainNode; L: GainNode; R: GainNode; an: Analy
 /** エフェクトをはさむ所。out までの間に、要るときだけ AudioWorklet を入れる */
 interface Rack { in: GainNode; out: AudioNode; fx: AudioWorkletNode | null; sig: string; keys: string[] }
 interface Voice { key: string; src: AudioBufferSourceNode; g: GainNode }
-let ctx: AudioContext | null = null, bus: Rack, ready: Promise<void> | null = null, loaded = false, sent = 0, master: GainNode, metro: GainNode, anL: AnalyserNode, anR: AnalyserNode, cache: NoteCache, click: AudioBuffer[] = [];
+let ctx: AudioContext | null = null, bus: Rack, ready: Promise<void> | null = null, loaded = false, sent = 0, master: GainNode, meterIn: ChannelSplitterNode, metro: GainNode, anL: AnalyserNode, anR: AnalyserNode, cache: NoteCache, click: AudioBuffer[] = [];
 const chains = new Map<string, Chain>(), voices = new Map<string, Voice>();
 /** c：Web Audio の時刻、b：そのときの曲の位置（拍） */
 let on = false, an = { c: 0, b: 0 }, pos = 0, rev = -1, sig = '', first: Ev[] = [], again: Ev[] = [], valid = new Set<string>(), timer = 0;
@@ -27,7 +27,7 @@ function init(): AudioContext {
   const x = (ctx = new AudioContext({ latencyHint: 'interactive' }));
   cache = new NoteCache(x.sampleRate); master = x.createGain(); master.channelCount = 2; master.channelCountMode = 'explicit'; master.connect(x.destination);
   const bi = x.createGain(); bi.channelCount = 2; bi.channelCountMode = 'explicit'; bi.connect(master); bus = { in: bi, out: master, fx: null, sig: '', keys: [] };
-  const sp = x.createChannelSplitter(2); anL = x.createAnalyser(); anR = x.createAnalyser(); anL.fftSize = anR.fftSize = 2048; master.connect(sp); sp.connect(anL, 0); sp.connect(anR, 1);
+  const sp = x.createChannelSplitter(2); anL = x.createAnalyser(); anR = x.createAnalyser(); anL.fftSize = anR.fftSize = 2048; meterIn = sp; master.connect(sp); sp.connect(anL, 0); sp.connect(anR, 1);
   metro = x.createGain(); metro.gain.value = 0.35; metro.connect(x.destination);
   click = [1760, 1175].map((f) => { const n = Math.round(x.sampleRate * 0.05), b = x.createBuffer(1, n, x.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) { const t = i / x.sampleRate; d[i] = Math.sin(6.28318 * f * t) * Math.exp(-t / 0.01) * Math.min(1, t / 0.0005); } return b; });
   return x;
@@ -171,7 +171,7 @@ function tick(): void {
 /** 始める位置のすぐ後の音を先に作っておく（1 つ目の音が遅れないように） */
 function warm(): void { const a = toSec(pos, S.song.bpm), t0 = performance.now(); for (const e of events(S.song)) { if (e.t > a + 0.4 || performance.now() - t0 > 300) break; if (e.t + e.d > a) cache.get(e); } }
 export async function play(): Promise<void> {
-  if (on) return;
+  if (on) return; silence();
   const x = init(); if (x.state !== 'running') await x.resume();
   if (!loaded && anyFx()) { if (ready) await ready.catch(() => {}); else await loadFx().catch((e) => onFail(e)); }
   if (on) return;
@@ -181,6 +181,22 @@ export function stop(): void { if (!on) return; pos = position(); on = false; cl
 let onStop = (): void => {};
 export const setOnStop = (f: () => void): void => { onStop = f; };
 export function seek(b: number): void { pos = Math.max(0, b); if (on && ctx) { killAll(); warm(); an = { c: ctx.currentTime + 0.02, b: pos }; rev = -1; refresh(); transport(); tick(); } }
+
+/* ---------- 試聴・聞き比べ：作った音を繰り返し鳴らす ---------- */
+let aud: { src: AudioBufferSourceNode[]; g: GainNode[]; k: number[]; t: number; len: number } | null = null;
+export async function wake(): Promise<void> { const x = init(); if (x.state !== 'running') await x.resume(); }
+/** 鳴らしている位置（0〜1）。鳴っていなければ -1 */
+export function listening(): number { if (!aud || !ctx) return -1; const x = (ctx.currentTime - (ctx.outputLatency || 0) - aud.t) / aud.len; return x < 0 ? 0 : x % 1; }
+export function silence(): void { if (!aud || !ctx) return; const a = aud, t = ctx.currentTime; aud = null; a.g.forEach((g) => g.gain.setTargetAtTime(0, t, 0.006)); a.src.forEach((s) => s.stop(t + 0.05)); }
+/** X を同時に鳴らし始め、one だけを聞かせる。同じ長さを鳴らしている途中なら、その位置から続ける */
+export function listen(X: [Float32Array, Float32Array][], gain: number[], one: number): void {
+  const x = init(), len = X[0][0].length / x.sampleRate, t = x.currentTime + 0.02, off = aud && Math.abs(aud.len - len) < 1e-3 ? (((t - aud.t) % len) + len) % len : 0; silence();
+  const g = X.map((_, i) => { const n = x.createGain(); n.gain.setValueAtTime(0, t); n.gain.linearRampToValueAtTime(i === one ? gain[i] : 0, t + 0.012); n.connect(x.destination); n.connect(meterIn); return n; });
+  const src = X.map((c, i) => { const b = x.createBuffer(2, c[0].length, x.sampleRate), s = x.createBufferSource(); b.copyToChannel(c[0] as Float32Array<ArrayBuffer>, 0); b.copyToChannel(c[1] as Float32Array<ArrayBuffer>, 1); s.buffer = b; s.loop = true; s.connect(g[i]); s.onended = () => g[i].disconnect(); s.start(t, off); return s; });
+  aud = { src, g, k: gain, t: t - off, len };
+}
+/** 同じ位置のまま、聞かせるものを切り替える */
+export function hearOne(one: number): void { if (!aud || !ctx) return; const t = ctx.currentTime, a = aud; a.g.forEach((g, i) => g.gain.setTargetAtTime(i === one ? a.k[i] : 0, t, 0.006)); }
 
 /** 1 つの音を試しに鳴らす（トラックの音量を通す） */
 let tap: Voice | null = null;

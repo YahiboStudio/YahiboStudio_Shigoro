@@ -13,8 +13,8 @@ export interface Note { p: number; t: number; d: number; v: number }
 export interface Clip { id: string; at: number; len: number; off: number; notes: Note[] }
 /** オートメーションの点：t 曲の拍・v 値 */
 export interface Pt { t: number; v: number }
-/** エフェクト：k 種類・p 項目の値・src ダッキングのきっかけのトラック・auto 項目ごとの動き */
-export interface Fx { id: string; k: string; on: boolean; p: Record<string, number>; src?: string; auto?: Record<string, Pt[]> }
+/** エフェクト：k 種類・p 項目の値・src ダッキングのきっかけのトラック・auto 項目ごとの動き・by さいころで足したもの */
+export interface Fx { id: string; k: string; on: boolean; p: Record<string, number>; src?: string; auto?: Record<string, Pt[]>; by?: string }
 export interface Track { id: string; name: string; color: number; inst: Inst; vol: number; pan: number; mute: boolean; solo: boolean; fx: Fx[]; clips: Clip[] }
 /** 曲の区間（イントロ・サビなど）。at・len は拍 */
 export interface Section { id: string; name: string; at: number; len: number }
