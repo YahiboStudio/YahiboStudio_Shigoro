@@ -4,11 +4,17 @@ import { events, dbLin, NoteCache, trackGain, type Ev } from '../core/mixdown';
 import { isDrum } from '../core/synth';
 import { songEnd } from '../core/edit';
 import { barLen, toSec, unit } from '../core/time';
+import { autoVals, keysOf, known, specs } from '../core/fx';
+import type { Fx } from '../core/model';
+import type { Msg } from './fxworklet';
+import workletUrl from './fxworklet.ts?worker&url';
 import { S, track } from './state';
 
-interface Chain { in: GainNode; L: GainNode; R: GainNode; an: AnalyserNode }
+interface Chain extends Rack { in: GainNode; L: GainNode; R: GainNode; an: AnalyserNode }
+/** エフェクトをはさむ所。out までの間に、要るときだけ AudioWorklet を入れる */
+interface Rack { in: GainNode; out: AudioNode; fx: AudioWorkletNode | null; sig: string; keys: string[] }
 interface Voice { key: string; src: AudioBufferSourceNode; g: GainNode }
-let ctx: AudioContext | null = null, master: GainNode, metro: GainNode, anL: AnalyserNode, anR: AnalyserNode, cache: NoteCache, click: AudioBuffer[] = [];
+let ctx: AudioContext | null = null, bus: Rack, ready: Promise<void> | null = null, loaded = false, sent = 0, master: GainNode, metro: GainNode, anL: AnalyserNode, anR: AnalyserNode, cache: NoteCache, click: AudioBuffer[] = [];
 const chains = new Map<string, Chain>(), voices = new Map<string, Voice>();
 /** c：Web Audio の時刻、b：そのときの曲の位置（拍） */
 let on = false, an = { c: 0, b: 0 }, pos = 0, rev = -1, sig = '', first: Ev[] = [], again: Ev[] = [], valid = new Set<string>(), timer = 0;
@@ -20,6 +26,7 @@ function init(): AudioContext {
   if (ctx) return ctx;
   const x = (ctx = new AudioContext({ latencyHint: 'interactive' }));
   cache = new NoteCache(x.sampleRate); master = x.createGain(); master.channelCount = 2; master.channelCountMode = 'explicit'; master.connect(x.destination);
+  const bi = x.createGain(); bi.channelCount = 2; bi.channelCountMode = 'explicit'; bi.connect(master); bus = { in: bi, out: master, fx: null, sig: '', keys: [] };
   const sp = x.createChannelSplitter(2); anL = x.createAnalyser(); anR = x.createAnalyser(); anL.fftSize = anR.fftSize = 2048; master.connect(sp); sp.connect(anL, 0); sp.connect(anR, 1);
   metro = x.createGain(); metro.gain.value = 0.35; metro.connect(x.destination);
   click = [1760, 1175].map((f) => { const n = Math.round(x.sampleRate * 0.05), b = x.createBuffer(1, n, x.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) { const t = i / x.sampleRate; d[i] = Math.sin(6.28318 * f * t) * Math.exp(-t / 0.01) * Math.min(1, t / 0.0005); } return b; });
@@ -28,18 +35,72 @@ function init(): AudioContext {
 function chain(id: string): Chain {
   const x = init(); let c = chains.get(id); if (c) return c;
   const i = x.createGain(), sp = x.createChannelSplitter(2), L = x.createGain(), R = x.createGain(), m = x.createChannelMerger(2), a = x.createAnalyser();
-  i.channelCount = 2; i.channelCountMode = 'explicit'; a.fftSize = 1024;
-  i.connect(sp); sp.connect(L, 0); sp.connect(R, 1); L.connect(m, 0, 0); R.connect(m, 0, 1); m.connect(master); m.connect(a);
+  i.channelCount = 2; i.channelCountMode = 'explicit'; a.fftSize = 4096; a.smoothingTimeConstant = 0.7;
+  i.connect(sp); sp.connect(L, 0); sp.connect(R, 1); L.connect(m, 0, 0); R.connect(m, 0, 1); m.connect(bus.in); m.connect(a);
   const t = track(id), g = t ? trackGain(S.song, t) : [0, 0]; L.gain.value = g[0]; R.gain.value = g[1];
-  chains.set(id, (c = { in: i, L, R, an: a })); return c;
+  chains.set(id, (c = { in: i, out: sp, fx: null, sig: '', keys: [], L, R, an: a })); return c;
 }
 function gains(): void {
   if (!ctx) return; const t = ctx.currentTime;
   for (const [id, c] of [...chains]) {
-    const tr = track(id); if (!tr) { c.in.disconnect(); c.L.disconnect(); c.R.disconnect(); chains.delete(id); continue; }
+    const tr = track(id); if (!tr) { drop(c); c.in.disconnect(); c.L.disconnect(); c.R.disconnect(); chains.delete(id); continue; }
     const g = trackGain(S.song, tr); c.L.gain.setTargetAtTime(g[0], t, 0.008); c.R.gain.setTargetAtTime(g[1], t, 0.008);
   }
-  master.gain.setTargetAtTime(dbLin(S.song.master.vol), t, 0.008);
+  master.gain.setTargetAtTime(dbLin(S.song.master.vol), t, 0.008); racks();
+}
+
+/* ---------- エフェクト ---------- */
+const GR = new Map<string, number>();
+/** 圧縮している量（dB。0 以下） */
+export const reduction = (id: string): number => GR.get(id) || 0;
+export const rate = (): number => (ctx ? ctx.sampleRate : 48000);
+const send = (r: Rack, m: Msg): void => r.fx?.port.postMessage(m);
+const chainOf = (id: string): Rack | undefined => (id ? chains.get(id) : bus);
+const each = (f: (r: Rack, id: string, L: Fx[]) => void): void => { for (const [id, c] of chains) { const t = track(id); if (t) f(c, id, t.fx); } f(bus, '', S.song.master.fx); };
+function drop(r: Rack): void { if (!r.fx) return; send(r, { end: true }); r.fx.disconnect(); r.fx.port.onmessage = null; for (const k of r.keys) try { chains.get(k)?.in.disconnect(r.fx); } catch { /* つながっていない */ } r.in.disconnect(r.fx); r.in.connect(r.out); r.fx = null; r.keys = []; r.sig = ''; }
+const anyFx = (): boolean => [S.song.master, ...S.song.tracks].some((o) => known(o.fx).length > 0);
+let onFail = (_e: unknown): void => {};
+export const setOnFail = (f: (e: unknown) => void): void => { onFail = f; };
+/** 曲のエフェクトに合わせて、つなぎ方と値を直す */
+function racks(): void {
+  if (!ctx) return; const x = ctx, b = position();
+  if (!loaded) { if (anyFx() && !ready) loadFx().catch((e) => onFail(e)); return; }
+  // きっかけにするトラックは、音がなくても先に用意する
+  for (const o of [{ id: '', fx: S.song.master.fx }, ...S.song.tracks]) { if (known(o.fx).length && o.id && !chains.has(o.id)) chain(o.id); for (const k of keysOf(S.song, o.id, o.fx)) if (!chains.has(k)) chain(k); }
+  each((r, id, L) => {
+    if (!known(L).length) { drop(r); return; }
+    const keys = keysOf(S.song, id, L);
+    if (!r.fx) {
+      const n = new AudioWorkletNode(x, 'shigoro-fx', { numberOfInputs: 5, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit' });
+      n.port.onmessage = (e: MessageEvent<Record<string, number>>) => { for (const f of (id ? track(id)?.fx : S.song.master.fx) || []) GR.set(f.id, e.data[f.id] || 0); };
+      r.in.disconnect(r.out); r.fx = n; r.in.connect(n, 0, 0); n.connect(r.out); r.sig = '';
+      // 再生の途中で足したときも、いまの位置から始める
+      const t = x.currentTime + 0.005; send(r, { bpm: S.song.bpm, t: on ? { c: t, b: posAt(t).b } : null });
+    }
+    if (keys.join() !== r.keys.join()) { const n = r.fx as AudioWorkletNode; for (const k of r.keys) try { chains.get(k)?.in.disconnect(n); } catch { /* 済み */ } keys.forEach((k, i) => chains.get(k)?.in.connect(n, 0, i + 1)); r.keys = keys; }
+    const g = JSON.stringify([L, keys, S.song.bpm]); if (g === r.sig) return; r.sig = g;
+    send(r, { specs: specs(L, keys, b), bpm: S.song.bpm, clear: true }); sent = 0;
+  });
+}
+/** 少し先までのオートメーションを、10 ミリ秒ごとに並べる */
+function automate(now: number, to: number): void {
+  const from = Math.max(sent, now); if (to - from < 0.01) return; let any = false;
+  each((r, _id, L) => {
+    if (!r.fx) return; const A = known(L).filter((f) => f.auto); if (!A.length) return; any = true;
+    const q: NonNullable<Msg['q']> = []; for (let t = from; t < to; t += 0.01) { const b = posAt(t).b; for (const f of A) q.push([t, f.id, autoVals(f, b)]); } send(r, { q });
+  });
+  sent = any ? from + Math.ceil((to - from) / 0.01 - 1e-9) * 0.01 : 0;
+}
+/** 再生の始まり・位置の移動を伝える */
+const transport = (): void => { sent = 0; each((r) => send(r, { clear: true, bpm: S.song.bpm, t: on ? an : null })); };
+const spec = new Float32Array(2048);
+/** いま鳴っている音の周波数ごとの強さ（dB） */
+export function spectrum(id: string): { d: Float32Array; sr: number } | null { const a = id ? chains.get(id)?.an : anL; if (!a || !ctx) return null; const d = spec.subarray(0, a.frequencyBinCount); a.getFloatFrequencyData(d as Float32Array<ArrayBuffer>); return { d, sr: ctx.sampleRate }; }
+export const hasRack = (id: string): boolean => !!chainOf(id)?.fx;
+/** エフェクトの部品を読み込む。使えないときは Error */
+export function loadFx(): Promise<void> {
+  const x = init();
+  return (ready ||= (x.audioWorklet ? x.audioWorklet.addModule(workletUrl) : Promise.reject(new Error('このブラウザでは、エフェクトの音を出せません'))).then(() => { loaded = true; gains(); }, (e) => { throw e; }));
 }
 
 /** 時刻 c での曲の位置と、ループの何周目か */
@@ -69,7 +130,7 @@ function refresh(): void {
   const s = S.song, l = s.loop, k = `${s.bpm}|${s.sig}|${l.on}|${l.a}|${l.b}`;
   if (k !== sig) {
     // テンポ・ループが変わった：いまの位置から並べ直す
-    if (sig && on) { an = { c: (ctx as AudioContext).currentTime, b: pos }; killAll(); }
+    if (sig && on) { an = { c: (ctx as AudioContext).currentTime, b: pos }; killAll(); transport(); }
     sig = k;
   }
   if (rev !== S.rev) {
@@ -84,6 +145,7 @@ function tick(): void {
   if (rev !== S.rev) refresh();
   const p = posAt(now), q = posAt(now + ahead); pos = p.b;
   if (!looped() && now > an.c && an.b < songEnd(S.song) && p.b > songEnd(S.song) + barLen(S.song.sig)) { stop(); return; }
+  automate(now, now + ahead);
   const t0 = performance.now();
   for (let k = p.pass; k <= q.pass; k++) for (const e of k ? again : first) {
     const at = when(k, e.t); if (at > now + ahead) break;
@@ -111,13 +173,14 @@ function warm(): void { const a = toSec(pos, S.song.bpm), t0 = performance.now()
 export async function play(): Promise<void> {
   if (on) return;
   const x = init(); if (x.state !== 'running') await x.resume();
+  if (!loaded && anyFx()) { if (ready) await ready.catch(() => {}); else await loadFx().catch((e) => onFail(e)); }
   if (on) return;
-  warm(); on = true; an = { c: x.currentTime + 0.06, b: pos }; rev = -1; sig = ''; refresh(); tick(); timer = window.setInterval(tick, 25);
+  warm(); on = true; an = { c: x.currentTime + 0.06, b: pos }; rev = -1; sig = ''; refresh(); transport(); tick(); timer = window.setInterval(tick, 25);
 }
-export function stop(): void { if (!on) return; pos = position(); on = false; clearInterval(timer); killAll(); onStop(); }
+export function stop(): void { if (!on) return; pos = position(); on = false; clearInterval(timer); killAll(); transport(); GR.clear(); onStop(); }
 let onStop = (): void => {};
 export const setOnStop = (f: () => void): void => { onStop = f; };
-export function seek(b: number): void { pos = Math.max(0, b); if (on && ctx) { killAll(); warm(); an = { c: ctx.currentTime + 0.02, b: pos }; rev = -1; refresh(); tick(); } }
+export function seek(b: number): void { pos = Math.max(0, b); if (on && ctx) { killAll(); warm(); an = { c: ctx.currentTime + 0.02, b: pos }; rev = -1; refresh(); transport(); tick(); } }
 
 /** 1 つの音を試しに鳴らす（トラックの音量を通す） */
 let tap: Voice | null = null;
@@ -127,8 +190,8 @@ export function preview(id: string, p: number, v = 100, d = 0.35): void {
   if (rev !== S.rev && !on) gains();
   start(toBuf({ inst: t.inst, p, v, d }), x.currentTime + 0.003, 0, chain(id).in, 'tap', ''); tap = voices.get('tap') || null;
 }
-const buf = new Float32Array(2048);
-const peak = (a: AnalyserNode): number => { const b = buf.subarray(0, a.fftSize); a.getFloatTimeDomainData(b); let m = 0; for (let i = 0; i < b.length; i++) m = Math.max(m, Math.abs(b[i])); return m; };
+const buf = new Float32Array(4096);
+const peak = (a: AnalyserNode): number => { const b = buf.subarray(0, a.fftSize > 2048 ? 2048 : a.fftSize); a.getFloatTimeDomainData(b); let m = 0; for (let i = 0; i < b.length; i++) m = Math.max(m, Math.abs(b[i])); return m; };
 /** いまの大きさ（0〜）。id がなければ全体 */
 export function level(id?: string): number { if (!ctx) return 0; if (!id) return Math.max(peak(anL), peak(anR)); const c = chains.get(id); return c ? peak(c.an) : 0; }
 /** 画面を閉じずに曲だけ入れ替えたとき */

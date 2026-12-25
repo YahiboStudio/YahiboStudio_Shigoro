@@ -1,7 +1,9 @@
 // 小節のタイムライン：区間・目盛り・トラックの行・クリップ
-import { $, ACT, bar, dialog, drag, esc, fitCanvas, ib, isDbl, mix, put, toast, touchPan } from './dom';
+import { $, ACT, bar, dialog, drag, esc, fitCanvas, isDbl, mix, put, toast, touchPan } from './dom';
 import { S, draw, edit, findClip, paint, selClips, touch, track } from './state';
 import { ic } from './icons';
+import { C } from './look';
+import { known } from '../core/fx';
 import { instIcon } from './insts';
 import * as PL from './player';
 import { COLORS, clamp, newTrack, r5, uid, type Clip, type Track } from '../core/model';
@@ -21,11 +23,11 @@ const sn = (b: number, e: { altKey: boolean }): number => (S.snap && !e.altKey ?
 
 /* ---------- 組み立て ---------- */
 export function drawTimeline(): void {
-  const g = barLen(S.song.sig);
+  const g = barLen(S.song.sig), ms = (t: string, name: string, act: string, id: string, on: boolean, cls = '') => `<button class="mb ${cls} ${on ? 'on' : ''}" data-a="${act}" data-v="${id}" data-k="${act}:${id}" title="${name}" aria-label="${name}" aria-pressed="${on}">${t}</button>`;
   put($('#heads'), S.song.tracks.map((t) => {
     const on = t.id === S.tr, dim = !trackGain(S.song, t)[0] && !trackGain(S.song, t)[1] && (t.mute || S.song.tracks.some((x) => x.solo));
-    return `<div class="hd ${on ? 'on' : ''} ${dim ? 'dim' : ''}" data-tr="${t.id}" style="--c:${COLORS[t.color]}"><button class="hi" data-a="selTr" data-v="${t.id}" data-k="selTr:${t.id}" aria-pressed="${on}" title="${esc(t.name)}" aria-label="${esc(t.name)}">${ic(instIcon(t.inst.k), 17)}</button><div class="hn"><div>${esc(t.name)}</div>${bar('vol:' + t.id, 'mini', false)}</div>${ib('mute', 'ミュート', 'mute', t.id, { on: t.mute, s: 15, cls: 's' })}${ib('solo', 'ソロ', 'solo', t.id, { on: t.solo, s: 15, cls: 's' })}</div>`;
-  }).join('') + `<button class="addtr" data-a="addTr" data-k="addTr">${ic('plus', 14)}<span>トラックを追加</span></button>`);
+    return `<div class="hd ${on ? 'on' : ''} ${dim ? 'dim' : ''}" data-tr="${t.id}" style="--c:${COLORS[t.color]}"><div><button class="hn" data-a="selTr" data-v="${t.id}" data-k="selTr:${t.id}" aria-pressed="${on}" title="${esc(t.name)}">${ic(instIcon(t.inst.k), 15)}<span>${esc(t.name)}</span></button>${known(t.fx).length ? `<span class="hfx" title="エフェクト">FX ${known(t.fx).length}</span>` : ''}${ms('M', 'ミュート', 'mute', t.id, t.mute)}${ms('S', 'ソロ', 'solo', t.id, t.solo, 'so')}</div>${bar('vol:' + t.id, 'mini')}</div>`;
+  }).join('') + `<div class="hd mst ${S.tr === '@' ? 'on' : ''}" style="--c:${C.tx}"><div><button class="hn" data-a="selTr" data-v="@" data-k="selTr:@" aria-pressed="${S.tr === '@'}">${ic('mix', 15)}<span>全体</span></button>${known(S.song.master.fx).length ? `<span class="hfx" title="エフェクト">FX ${known(S.song.master.fx).length}</span>` : ''}</div></div><div class="addtr"><button class="b" data-a="addTr" data-k="addTr">＋ トラックを追加</button></div>`);
   put($('#secs'), S.song.sections.map((s) => `<button class="sec" data-sec="${s.id}" data-a="sec" data-v="${s.id}" data-k="sec:${s.id}"><b>${esc(s.name)}</b><small>${fmtBar(s.at / g + 1)}–${fmtBar((s.at + s.len) / g)} 小節</small></button>`).join(''));
   paintTimeline();
 }
@@ -39,43 +41,47 @@ export function paintTimeline(): void {
   // 小節・拍の線
   let bs = bl; while (bs * p < 10) bs *= 2;
   const lines = (st: number, c: string) => { g.fillStyle = c; for (let i = Math.ceil(S.view.x / st - 1e-6); X(i * st) < W; i++) g.fillRect(Math.round(X(i * st)), 0, 1, H); };
-  S.song.tracks.forEach((t, i) => { if (t.id === S.tr) { g.fillStyle = '#1d1e21'; g.fillRect(0, i * RH, W, RH); } });
-  if (u * p >= 9) lines(u, '#1d1e21'); lines(bs, '#292a2d');
-  S.song.sections.forEach((s) => { g.fillStyle = '#4a4d53'; g.fillRect(Math.round(X(s.at)), 0, 1, H); });
+  S.song.tracks.forEach((t, i) => { g.fillStyle = t.id === S.tr ? C.bg1 : C.lane; g.fillRect(0, i * RH, W, RH); });
+  if (u * p >= 9) lines(u, C.lane2); lines(bs, C.gap);
+  S.song.sections.forEach((s) => { g.fillStyle = C.bd; g.fillRect(Math.round(X(s.at)), 0, 1, H); });
   S.song.tracks.forEach((t, i) => {
     const y = i * RH, c = COLORS[t.color], g0 = trackGain(S.song, t), mute = !g0[0] && !g0[1];
     g.globalAlpha = mute ? 0.4 : 1;
     for (const k of t.clips) paintClip(g, t, k, y, c);
-    g.globalAlpha = 1; g.fillStyle = '#2b2c30'; g.fillRect(0, y + RH - 1, W, 1);
+    g.globalAlpha = 1; g.fillStyle = C.ln; g.fillRect(0, y + RH - 1, W, 1);
   });
-  if (box) { g.strokeStyle = '#f2f2f0'; g.strokeRect(Math.min(box.x0, box.x1) + 0.5, Math.min(box.y0, box.y1) + 0.5, Math.abs(box.x1 - box.x0), Math.abs(box.y1 - box.y0)); }
-  paintRuler(bs); layoutSecs(); movePlayhead();
+  if (box) { g.strokeStyle = C.wt; g.strokeRect(Math.min(box.x0, box.x1) + 0.5, Math.min(box.y0, box.y1) + 0.5, Math.abs(box.x1 - box.x0), Math.abs(box.y1 - box.y0)); }
+  paintRuler(bs); layoutSecs(); movePlayhead(); onView();
   const e = extent(), th = $('#hthumb'); th.style.left = (S.view.x / e) * 100 + '%'; th.style.width = Math.min(100, (W / p / e) * 100) + '%';
 }
 const extent = (): number => Math.max(songEnd(S.song) + barLen(S.song.sig) * 16, S.song.loop.b, ...S.song.sections.map((s) => s.at + s.len), S.view.x + W / S.view.ppb, 64);
 function paintClip(g: CanvasRenderingContext2D, t: Track, k: Clip, y: number, c: string): void {
   const x = X(k.at), w = k.len * S.view.ppb; if (x + w < 0 || x > W) return;
-  const on = S.clips.has(k.id), op = S.open === k.id, h = RH - 11, y0 = y + 5;
+  const on = S.clips.has(k.id), op = S.open === k.id, h = RH - 5, y0 = y + 2, NH = 13;
   g.save(); g.beginPath(); g.rect(x + 1, y0, Math.max(1, w - 2), h); g.clip();
-  g.fillStyle = mix(c, '#17181a', on ? 0.34 : op ? 0.24 : 0.14); g.fillRect(x, y0, w, h);
-  g.fillStyle = c;
+  g.fillStyle = mix(c, C.lane, on ? 0.5 : op ? 0.4 : 0.28); g.fillRect(x, y0, w, h);
+  // 名前の帯
+  g.fillStyle = on || op ? '#ffffff' : C.strip; g.fillRect(x, y0, w, NH); g.fillStyle = '#141414'; if (w > 24) g.fillText(t.name, Math.max(x, 0) + 6, y0 + NH / 2 + 0.5);
+  g.fillStyle = mix(c, C.wt, 0.8);
   const vis = k.notes.filter((n) => n.t < k.off + k.len && n.t + n.d > k.off), dr = isDrum(t.inst);
   if (vis.length) {
     let lo = 127, hi = 0; for (const n of vis) { lo = Math.min(lo, n.p); hi = Math.max(hi, n.p); }
-    if (dr) { const R = [...new Set(vis.map((n) => n.p))].sort((a, b) => a - b), st = Math.min(9, (h - 10) / Math.max(1, R.length - 1)); for (const n of vis) { const nx = X(k.at + n.t - k.off); g.fillRect(nx + 1, y0 + h - 8 - R.indexOf(n.p) * st, 4, 4); } }
-    else { const sp = Math.max(12, hi - lo), nh = clamp((h - 8) / sp, 2, 4); for (const n of vis) g.fillRect(X(k.at + n.t - k.off) + 1, y0 + 3 + ((hi + (sp - hi + lo) / 2 - n.p) / sp) * (h - 10 - nh), Math.max(1.5, n.d * S.view.ppb - 1), nh); }
+    if (dr) { const R = [...new Set(vis.map((n) => n.p))].sort((a, b) => a - b), st = Math.min(9, (h - NH - 11) / Math.max(1, R.length - 1)); for (const n of vis) { const nx = X(k.at + n.t - k.off); g.fillRect(nx + 1, y0 + h - 8 - R.indexOf(n.p) * st, 4, 4); } }
+    else { const sp = Math.max(12, hi - lo), nh = clamp((h - NH - 8) / sp, 2, 4); for (const n of vis) g.fillRect(X(k.at + n.t - k.off) + 1, y0 + NH + 3 + ((hi + (sp - hi + lo) / 2 - n.p) / sp) * (h - NH - 6 - nh), Math.max(1.5, n.d * S.view.ppb - 1), nh); }
   }
-  g.fillRect(x, y0 + h - (on ? 3 : 2), w, on ? 3 : 2);
-  if (on) { g.strokeStyle = '#f2f2f0'; g.lineWidth = 1; g.strokeRect(x + 1.5, y0 + 0.5, w - 3, h - 1); }
+  if (on) { g.strokeStyle = C.wt; g.lineWidth = 2; g.strokeRect(x + 2, y0 + 1, w - 4, h - 2); }
   g.restore();
 }
 function paintRuler(bs: number): void {
   const g = fitCanvas($('#ruler'), W, RUL), l = S.song.loop, bl = barLen(S.song.sig);
-  if (l.b > l.a) { g.fillStyle = l.on ? '#f2f2f0' : '#393b3f'; g.fillRect(X(l.a), RUL - 5, (l.b - l.a) * S.view.ppb, 4); }
+  if (l.b > l.a) { g.fillStyle = l.on ? C.wt : C.bd; g.fillRect(X(l.a), RUL - 5, (l.b - l.a) * S.view.ppb, 4); }
   let st = bs; while (st * S.view.ppb < 34) st *= 2;
-  for (let i = Math.floor(S.view.x / st); X(i * st) < W; i++) { g.fillStyle = '#85878c'; g.fillText(String(Math.round((i * st) / bl) + 1), X(i * st) + 4, 9); g.fillStyle = '#393b3f'; g.fillRect(Math.round(X(i * st)), 0, 1, RUL); }
+  for (let i = Math.floor(S.view.x / st); X(i * st) < W; i++) { g.fillStyle = C.mu; g.fillText(String(Math.round((i * st) / bl) + 1), X(i * st) + 4, 9); g.fillStyle = C.bd; g.fillRect(Math.round(X(i * st)), 0, 1, RUL); }
 }
 function layoutSecs(): void { S.song.sections.forEach((s) => { const e = document.querySelector<HTMLElement>(`[data-sec="${s.id}"]`); if (e) { e.style.left = X(s.at) + 1 + 'px'; e.style.width = Math.max(2, s.len * S.view.ppb - 2) + 'px'; } }); }
+let onView = (): void => {};
+/** 横の位置・拡大が変わったとき */
+export const setOnView = (f: () => void): void => { onView = f; };
 /** 再生の位置の線と、いまの区間 */
 export function movePlayhead(): void {
   const b = PL.position(), x = X(b), e = $('#ph'); e.style.display = x < -1 || x > W ? 'none' : ''; e.style.transform = `translateX(${x}px)`;
@@ -171,7 +177,7 @@ function settle(): void {
     carve(t, L); for (let i = 0; i < L.length - 1; i++) if (clipEnd(L[i]) > L[i + 1].at) { L[i].len = r5(L[i + 1].at - L[i].at); if (L[i].len < 0.01) t.clips.splice(t.clips.indexOf(L[i]), 1); }
   }
 }
-function wheel(e: WheelEvent): void {
+export function wheel(e: WheelEvent): void {
   if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.004)), e.offsetX); return; }
   const d = e.shiftKey ? e.deltaY || e.deltaX : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0; if (!d) return;
   e.preventDefault(); S.view.x = Math.max(0, S.view.x + (d * (e.deltaMode ? 30 : 1)) / S.view.ppb); paintTimeline();

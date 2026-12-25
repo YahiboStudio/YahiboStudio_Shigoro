@@ -1,6 +1,8 @@
 // ピアノロール：鍵盤・目盛り・ノート・強さ。ドラムは音の名前の行だけを出す
 import { $, ACT, drag, esc, fitCanvas, ib, isDbl, mix, put, touchPan } from './dom';
 import { S, commit, draw, edit, findClip, paint, snapshot, touch } from './state';
+import { C } from './look';
+import { fxHead } from './fxui';
 import * as PL from './player';
 import { COLORS, clamp, r5, type Clip, type Note, type Track } from '../core/model';
 import { clipEnd, quantize, sortNotes } from '../core/edit';
@@ -21,7 +23,7 @@ const nx = (c: Clip, n: Note): number => c.at + n.t - c.off;
 
 export function drawRoll(): void {
   const o = cur(), sel = S.notes.size;
-  put($('#lowbar'), `<div class="seg" role="tablist"><button data-a="low" data-v="roll" data-k="low:roll" class="${S.low === 'roll' ? 'on' : ''}" role="tab" aria-selected="${S.low === 'roll'}">ピアノロール</button><button data-a="low" data-v="mix" data-k="low:mix" class="${S.low === 'mix' ? 'on' : ''}" role="tab" aria-selected="${S.low === 'mix'}">ミキサー</button></div>` + (S.low !== 'roll' || !o ? '' :
+  put($('#lowbar'), `<div class="tabs" role="tablist">${[['roll', 'ピアノロール'], ['fx', 'エフェクト'], ['mix', 'ミキサー']].map(([v, t]) => `<button data-a="low" data-v="${v}" data-k="low:${v}" class="${S.low === v ? 'on' : ''}" role="tab" aria-selected="${S.low === v}">${t}</button>`).join('')}</div>` + (S.low === 'fx' ? fxHead() : S.low !== 'roll' || !o ? '' :
     `<b class="cn">${esc(o.tr.name)}</b><span class="sp"></span>${ib('sel', '選択', 'tool', 'sel', { on: S.tool === 'sel' })}${ib('pen', '鉛筆', 'tool', 'pen', { on: S.tool === 'pen' })}<span class="sp"></span>${ib('magnet', 'グリッドにそろえる', 'snap', '', { on: S.snap })}<select id="grid" title="グリッド" aria-label="グリッド">${GRIDS.map((g) => `<option value="${g[0]}"${g[0] === S.grid ? ' selected' : ''}>${g[1]}</option>`).join('')}</select>${ib('quant', 'クオンタイズ', 'quant')}<span class="sp"></span>${ib('dup', '複製', 'ntDup', '', { off: !sel })}${ib('trash', '削除', 'ntDel', '', { off: !sel })}<div class="g"></div>${ib('zout', '縮小', 'rzout')}${ib('zin', '拡大', 'rzin')}${ib('fit', '全体を表示', 'rfit')}`));
   $('#roll').hidden = S.low !== 'roll'; $('#mixer').hidden = S.low !== 'mix';
   if (S.low === 'roll') paintRoll();
@@ -35,7 +37,7 @@ function fit(o: { tr: Track; c: Clip }): void {
 export function paintRoll(): void {
   const w = $('#roll'), cv = $<HTMLCanvasElement>('#rollcv'); if (w.hidden) return;
   W = w.clientWidth; H = w.clientHeight; if (W < 80 || H < 60) return;
-  const g = fitCanvas(cv, W, H), o = cur(); if (!o) { moveRollHead(); g.fillStyle = '#85878c'; g.textAlign = 'center'; g.font = '12px "Noto Sans JP","Noto Sans CJK JP",sans-serif'; g.fillText('クリップが選択されていません', W / 2, H / 2); g.textAlign = 'left'; return; }
+  const g = fitCanvas(cv, W, H), o = cur(); if (!o) { moveRollHead(); g.fillStyle = C.mu; g.textAlign = 'center'; g.font = '12px "Noto Sans JP","Noto Sans CJK JP",sans-serif'; g.fillText('クリップが選択されていません', W / 2, H / 2); g.textAlign = 'left'; return; }
   const { tr, c } = o, r = S.roll, dr = isDrum(tr.inst), col = COLORS[tr.color], sig = S.song.sig;
   rows = dr ? [...new Set([...DR, ...c.notes.map((n) => n.p)])].sort((a, b) => b - a) : Array.from({ length: 128 }, (_, i) => 127 - i);
   if (shown !== c.id + dr || !r.ppb) { shown = c.id + dr; fit(o); }
@@ -43,40 +45,40 @@ export function paintRoll(): void {
   g.save(); g.beginPath(); g.rect(0, RUL, W, bot - RUL); g.clip();
   rows.forEach((p, i) => {
     const y = RUL + i * r.rh - r.top; if (y > bot || y + r.rh < RUL) return;
-    if (!dr) { g.fillStyle = inKey(p, S.song.key) ? '#1c1d20' : '#141517'; g.fillRect(KW, y, W - KW, r.rh); } else { g.fillStyle = i % 2 ? '#17181a' : '#1c1d20'; g.fillRect(KW, y, W - KW, r.rh); }
-    g.fillStyle = !dr && p % 12 === S.song.key.root ? '#393b3f' : '#232427'; g.fillRect(KW, y + r.rh - 1, W - KW, 1);
+    if (!dr) { g.fillStyle = inKey(p, S.song.key) ? C.lane : C.lane2; g.fillRect(KW, y, W - KW, r.rh); } else { g.fillStyle = i % 2 ? C.lane2 : C.lane; g.fillRect(KW, y, W - KW, r.rh); }
+    g.fillStyle = !dr && p % 12 === S.song.key.root ? C.bd : C.gap; g.fillRect(KW, y + r.rh - 1, W - KW, 1);
   });
   g.restore();
   // 拍の線
   const bl = barLen(sig), u = unit(sig); let f = g0(); while (f * r.ppb < 7) f *= 2;
   const lines = (st: number, cl: string) => { g.fillStyle = cl; for (let i = Math.ceil(r.x / st - 1e-6); X(i * st) < W; i++) g.fillRect(Math.round(X(i * st)), RUL, 1, H - RUL); };
-  if (f < u) lines(f, '#26272a'); if (u * r.ppb > 6) lines(u, '#313337'); lines(bl, '#55585f');
+  if (f < u) lines(f, mix(C.gap, C.lane, 0.55)); if (u * r.ppb > 6) lines(u, C.gap); lines(bl, C.bd);
   // クリップの外は暗くする
-  g.fillStyle = 'rgba(8,8,9,.62)'; const xa = X(c.at), xb = X(clipEnd(c)); if (xa > KW) g.fillRect(KW, RUL, xa - KW, H); if (xb < W) g.fillRect(Math.max(KW, xb), RUL, W, H);
+  g.fillStyle = document.documentElement.dataset.theme === 'light' ? 'rgba(70,70,70,.45)' : 'rgba(10,10,10,.55)'; const xa = X(c.at), xb = X(clipEnd(c)); if (xa > KW) g.fillRect(KW, RUL, xa - KW, H); if (xb < W) g.fillRect(Math.max(KW, xb), RUL, W, H);
   g.save(); g.beginPath(); g.rect(KW, RUL, W - KW, H); g.clip();
   for (const n of c.notes) {
     const x = X(nx(c, n)), nw = Math.max(3, n.d * r.ppb), y = Y(n.p), on = S.notes.has(n); if (x + nw < KW || x > W) continue;
     if (y > RUL - r.rh && y < bot) {
-      const h = Math.min(r.rh - 1, bot - y); g.fillStyle = on ? '#f2f2f0' : mix(col, '#17181a', 0.42 + (0.58 * n.v) / 127);
+      const h = Math.min(r.rh - 1, bot - y); g.fillStyle = on ? C.wt : mix(col, C.lane, 0.42 + (0.58 * n.v) / 127);
       if (dr) g.fillRect(x, y + 1, Math.min(nw, Math.max(6, r.rh * 0.7)), h - 2);
-      else { g.fillRect(x, y, nw - 1, h); if (nw > 30 && r.rh >= 12) { g.fillStyle = '#141416'; g.fillText(noteName(n.p), x + 4, y + r.rh / 2); } }
+      else { g.fillRect(x, y, nw - 1, h); if (nw > 30 && r.rh >= 12) { g.fillStyle = on ? C.bg0 : '#141414'; g.fillText(noteName(n.p), x + 4, y + r.rh / 2); } }
     }
   }
-  g.fillStyle = '#17181a'; g.fillRect(KW, bot, W, VH); g.fillStyle = '#2b2c30'; g.fillRect(KW, bot, W, 1);
-  for (const n of c.notes) { const x = X(nx(c, n)), h = ((VH - 8) * n.v) / 127, on = S.notes.has(n); g.fillStyle = on ? '#f2f2f0' : col; g.fillRect(x, H - h, 2, h); g.fillRect(x, H - h, 7, 3); }
-  if (box) { g.strokeStyle = '#f2f2f0'; g.strokeRect(Math.min(box.x0, box.x1) + 0.5, Math.min(box.y0, box.y1) + 0.5, Math.abs(box.x1 - box.x0), Math.abs(box.y1 - box.y0)); }
+  g.fillStyle = C.lane2; g.fillRect(KW, bot, W, VH); g.fillStyle = C.ln; g.fillRect(KW, bot, W, 1);
+  for (const n of c.notes) { const x = X(nx(c, n)), h = ((VH - 8) * n.v) / 127, on = S.notes.has(n); g.fillStyle = on ? C.wt : col; g.fillRect(x, H - h, 2, h); g.fillRect(x, H - h, 7, 3); }
+  if (box) { g.strokeStyle = C.wt; g.strokeRect(Math.min(box.x0, box.x1) + 0.5, Math.min(box.y0, box.y1) + 0.5, Math.abs(box.x1 - box.x0), Math.abs(box.y1 - box.y0)); }
   g.restore();
   // 鍵盤・ドラムの名前
   g.save(); g.beginPath(); g.rect(0, RUL, KW, bot - RUL); g.clip();
   rows.forEach((p, i) => {
     const y = RUL + i * r.rh - r.top; if (y > bot || y + r.rh < RUL) return; const on = keyOn === p;
-    if (dr) { g.fillStyle = on ? col : '#1f2022'; g.fillRect(0, y, KW - 1, r.rh - 1); g.fillStyle = on ? '#141416' : '#b6b7ba'; g.fillText(drumOf(p)?.n || noteName(p), 4, y + r.rh / 2, KW - 8); return; }
-    const b = isBlack(p); g.fillStyle = on ? col : b ? '#2b2c30' : '#e8e8e6'; g.fillRect(0, y, KW - 1, r.rh - (b ? 0 : 1)); if (b) { g.fillStyle = '#e8e8e6'; g.fillRect(KW * 0.62, y, KW * 0.38 - 1, r.rh); g.fillStyle = '#b6b7ba'; g.fillRect(KW * 0.62, y + r.rh / 2, KW * 0.38 - 1, 1); }
-    if (p % 12 === 0) { g.fillStyle = '#4a4d53'; g.fillText(noteName(p), KW - 23, y + r.rh / 2); }
+    if (dr) { g.fillStyle = on ? col : C.bg2; g.fillRect(0, y, KW - 1, r.rh - 1); g.fillStyle = on ? '#141414' : C.tx2; g.fillText(drumOf(p)?.n || noteName(p), 4, y + r.rh / 2, KW - 8); return; }
+    const b = isBlack(p); g.fillStyle = on ? col : b ? C.keyb : C.key; g.fillRect(0, y, KW - 1, r.rh - (b ? 0 : 1)); if (b) { g.fillStyle = C.key; g.fillRect(KW * 0.62, y, KW * 0.38 - 1, r.rh); g.fillStyle = '#a8a8a8'; g.fillRect(KW * 0.62, y + r.rh / 2, KW * 0.38 - 1, 1); }
+    if (p % 12 === 0) { g.fillStyle = '#4c4c4c'; g.fillText(noteName(p), KW - 23, y + r.rh / 2); }
   });
   g.restore();
-  g.fillStyle = '#17181a'; g.fillRect(0, bot, KW, VH); g.fillStyle = '#85878c'; g.fillText('強さ', 8, bot + 14); const v1 = [...S.notes][0]; if (v1) { g.fillStyle = '#f2f2f0'; g.fillText(String(v1.v), 8, bot + 32); }
-  g.fillStyle = '#0f0f10'; g.fillRect(0, 0, W, RUL); g.fillStyle = '#85878c';
+  g.fillStyle = C.bg1; g.fillRect(0, bot, KW, VH); g.fillStyle = C.mu; g.fillText('強さ', 8, bot + 14); const v1 = [...S.notes][0]; if (v1) { g.fillStyle = C.tx; g.fillText(String(v1.v), 8, bot + 32); }
+  g.fillStyle = C.bg1; g.fillRect(0, 0, W, RUL); g.fillStyle = C.mu;
   let st = u * r.ppb > 44 ? u : bl; while (st * r.ppb < 44) st *= 2;
   for (let i = Math.ceil(r.x / st - 1e-6); X(i * st) < W; i++) { const b = i * st, q = Math.floor(b / bl + 1e-6), k = Math.round((b - q * bl) / u); g.fillText(st < bl ? `${q + 1}.${k + 1}` : String(q + 1), X(b) + 4, 10); }
   moveRollHead();
@@ -163,7 +165,7 @@ export const noteOps = {
 /** 後ろのクリップにぶつからない範囲で、クリップを小節の区切りまで伸ばす */
 function growTo(c: Clip, len: number): void { const o = findClip(c.id); if (!o) return; const g = barLen(S.song.sig), next = o.tr.clips.filter((k) => k.at >= clipEnd(c) - 1e-6 && k !== c).reduce((m, k) => Math.min(m, k.at), Infinity); c.len = r5(Math.max(c.len, Math.min(next - c.at, Math.ceil(len / g - 1e-6) * g))); }
 Object.assign(ACT, {
-  low: (v: string) => { S.low = v as 'roll' | 'mix'; draw(); }, tool: (v: string) => { S.tool = v as 'sel' | 'pen'; draw(); }, snap: () => { S.snap = !S.snap; draw(); },
+  low: (v: string) => { S.low = v as typeof S.low; draw(); }, tool: (v: string) => { S.tool = v as 'sel' | 'pen'; draw(); }, snap: () => { S.snap = !S.snap; draw(); },
   quant: () => { const o = cur(); if (o) edit(() => { quantize(S.notes.size ? [...S.notes] : o.c.notes, g0()); sortNotes(o.c.notes); }); },
   ntDel: noteOps.del, ntDup: noteOps.dup, rzin: () => rzoom(1.4), rzout: () => rzoom(1 / 1.4), rfit: () => { const o = cur(); if (o) { fit(o); paintRoll(); } },
 });

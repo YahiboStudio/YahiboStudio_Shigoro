@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f0f10">
+<meta name="theme-color" content="#232323">
 <title>Shigoro</title>
 <link rel="icon" type="image/svg+xml" href="./icon.svg">
 </head>
@@ -17,12 +17,12 @@
 <div id="phwrap"><i id="ph"></i></div>
 <div id="hbar"><i id="hthumb"></i></div>
 <div id="split" aria-hidden="true"></div>
-<div id="low"><div id="lowbar"></div><div id="roll"><canvas id="rollcv"></canvas><i id="rph"></i></div><div id="mixer" hidden></div></div>
+<div id="low"><div id="lowbar"></div><div id="roll"><canvas id="rollcv"></canvas><i id="rph"></i></div><div id="fxp" hidden><div id="fxg"><canvas id="fxcv"></canvas><i id="fph"></i></div><div id="fxl"></div><div id="fxemp" class="emp" hidden></div></div><div id="mixer" hidden></div></div>
 </section>
 <aside id="right" aria-label="トラックの設定"></aside>
 <button id="shade" data-a="sideX" aria-label="閉じる" tabindex="-1"></button>
 </main>
-<footer id="ft"><div id="meta"></div><div id="mid"><span id="die"></span><span id="pos" class="big">1.1.1</span><span id="trans"></span></div><div id="mst"><div class="ml"><span>全体の音量</span><span id="mdb"></span></div><div id="mtr" aria-hidden="true"></div></div></footer>
+<footer id="ft"><div id="meta"></div><div id="mid"><span id="die"></span><span id="pos" class="big">1.1.1</span><span id="trans"></span></div><button id="mst" data-a="selTr" data-v="@" title="全体の設定"><span class="ml"><span>全体の音量</span><span id="mdb"></span></span><span id="mtr" aria-hidden="true"><i></i></span></button></footer>
 <div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="./src/ui/main.ts"></script>
 </body>

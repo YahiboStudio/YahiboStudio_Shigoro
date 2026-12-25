@@ -3,7 +3,7 @@ import { $, ACT, dialog, errText, toast } from './dom';
 import { S } from './state';
 import * as H from './host';
 import { songEnd } from '../core/edit';
-import { linDb, mixdown, mixLen, peakOf } from '../core/mixdown';
+import { hasFxTail, linDb, mixdown, mixLen, peakOf } from '../core/mixdown';
 import { writeWav, type Bits } from '../core/wav';
 import type { Song } from '../core/model';
 
@@ -11,7 +11,7 @@ const time = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s
 export async function exportWav(): Promise<void> {
   const l = S.song.loop, end = songEnd(S.song); if (!end) { toast('書き出す音がありません', true); return; }
   const o = (v: string, t: string) => `<option value="${v}">${t}</option>`;
-  const r = await dialog('書き出す', `<label class="fl"><span>範囲</span><select name="r">${o('all', `曲全体（${time(mixLen(S.song, 0, end, true))}）`)}${l.on ? o('loop', `ループの範囲（${time(mixLen(S.song, l.a, l.b, false))}）`) : ''}</select></label><label class="fl"><span>形式</span><select name="b">${o('24', 'WAV 24 bit')}${o('16', 'WAV 16 bit')}${o('32', 'WAV 32 bit（浮動小数点）')}</select></label><label class="fl"><span>サンプリング周波数</span><select name="s">${o('48000', '48 kHz')}${o('44100', '44.1 kHz')}${o('96000', '96 kHz')}</select></label><label class="ck"><input type="checkbox" name="n"> 最大音量を −1 dB にそろえる</label>`, [['', 'キャンセル'], ['ok', '書き出す']]);
+  const r = await dialog('書き出す', `<label class="fl"><span>範囲</span><select name="r">${o('all', `曲全体（${hasFxTail(S.song) ? '約 ' : ''}${time(mixLen(S.song, 0, end, true))}）`)}${l.on ? o('loop', `ループの範囲（${time(mixLen(S.song, l.a, l.b, false))}）`) : ''}</select></label><label class="fl"><span>形式</span><select name="b">${o('24', 'WAV 24 bit')}${o('16', 'WAV 16 bit')}${o('32', 'WAV 32 bit（浮動小数点）')}</select></label><label class="fl"><span>サンプリング周波数</span><select name="s">${o('48000', '48 kHz')}${o('44100', '44.1 kHz')}${o('96000', '96 kHz')}</select></label><label class="ck"><input type="checkbox" name="n"> 最大音量を −1 dB にそろえる</label>`, [['', 'キャンセル'], ['ok', '書き出す']]);
   if (!r) return;
   const loop = r.form.get('r') === 'loop', sr = Number(r.form.get('s')), bits = Number(r.form.get('b')) as Bits, norm = !!r.form.get('n');
   try {

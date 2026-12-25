@@ -4,20 +4,25 @@
 // - 項目を足すときは「なくても動く項目」にし、読むときに初期値を入れる。知らない項目は消さずに残す
 // - 形を変えるときは VERSION を上げ、前の形を読んで直す処理を parseSong に足す
 import { INSTS, type Inst } from './synth';
+import { FX, defaults } from './fxdefs';
 
 export const VERSION = 1;
 /** ノート：高さ（0〜127。60 が中央のド）・始まり（クリップの中の拍）・長さ（拍）・強さ（1〜127） */
 export interface Note { p: number; t: number; d: number; v: number }
 /** クリップ：at 位置・len 長さ・off 中身のどこから見せるか（どれも拍） */
 export interface Clip { id: string; at: number; len: number; off: number; notes: Note[] }
-export interface Track { id: string; name: string; color: number; inst: Inst; vol: number; pan: number; mute: boolean; solo: boolean; clips: Clip[] }
+/** オートメーションの点：t 曲の拍・v 値 */
+export interface Pt { t: number; v: number }
+/** エフェクト：k 種類・p 項目の値・src ダッキングのきっかけのトラック・auto 項目ごとの動き */
+export interface Fx { id: string; k: string; on: boolean; p: Record<string, number>; src?: string; auto?: Record<string, Pt[]> }
+export interface Track { id: string; name: string; color: number; inst: Inst; vol: number; pan: number; mute: boolean; solo: boolean; fx: Fx[]; clips: Clip[] }
 /** 曲の区間（イントロ・サビなど）。at・len は拍 */
 export interface Section { id: string; name: string; at: number; len: number }
 export interface Song {
   app: 'shigoro'; v: number; name: string;
   bpm: number; sig: [number, number]; key: { root: number; minor: boolean };
   sections: Section[]; tracks: Track[];
-  master: { vol: number }; loop: { on: boolean; a: number; b: number };
+  master: { vol: number; fx: Fx[] }; loop: { on: boolean; a: number; b: number };
 }
 
 export const MIN_DB = -60, MAX_DB = 6;
@@ -30,14 +35,15 @@ export const clamp = (x: number, a: number, b: number): number => Math.max(a, Ma
 /** 計算の誤差がたまらないよう、960 分の 1 拍より細かい 1/10 万拍で丸める */
 export const r5 = (x: number): number => Math.round(x * 1e5) / 1e5 || 0;
 
+export const newFx = (k: string): Fx => ({ id: uid(), k, on: true, p: defaults(k) });
 export function newTrack(k: string, name: string, color: number): Track {
-  return { id: uid(), name, color: color % COLORS.length, inst: { k }, vol: -6, pan: 0, mute: false, solo: false, clips: [] };
+  return { id: uid(), name, color: color % COLORS.length, inst: { k }, vol: -6, pan: 0, mute: false, solo: false, fx: [], clips: [] };
 }
 export function newSong(): Song {
   return {
     app: 'shigoro', v: VERSION, name: '無題の曲', bpm: 120, sig: [4, 4], key: { root: 0, minor: false }, sections: [],
     tracks: [newTrack('drums', 'ドラム', 0), newTrack('bass', 'ベース', 1), newTrack('piano', 'コード', 2), newTrack('lead', 'メロディー', 3)],
-    master: { vol: 0 }, loop: { on: false, a: 0, b: 16 },
+    master: { vol: 0, fx: [] }, loop: { on: false, a: 0, b: 16 },
   };
 }
 
@@ -55,6 +61,15 @@ export function parseSong(text: string): Song {
   if (num(o.v, 1) > VERSION) throw new Error('新しいバージョンの Shigoro で作られた曲です。Shigoro を更新してください');
   const ids = new Set<string>(), id = (x: unknown): string => { let s = str(x, ''); if (!s || ids.has(s)) s = uid(); ids.add(s); return s; };
   const sg = Array.isArray(o.sig) ? o.sig : [], den = num(sg[1], 4), key = obj(o.key), lp = obj(o.loop), ms = obj(o.master);
+  // 知らない種類のエフェクト（新しいバージョンで作ったもの）は、使わずに残す
+  const fxs = (x: unknown): Fx[] => arr(x).map((f) => {
+    const k = str(f.k, ''), D = Object.hasOwn(FX, k) ? FX[k].p : null, q = { ...f, id: id(f.id), k, on: f.on !== false } as Fx;
+    if (!D) return q;
+    const p = obj(f.p), au = obj(f.auto); q.p = { ...(p as Record<string, number>) }; delete q.auto; if (typeof f.src !== 'string') delete q.src;
+    for (const n in D) { const v = num(p[n], D[n].d, D[n].a, D[n].b); q.p[n] = D[n].o || D[n].int ? Math.round(v) : v; }
+    const A = Object.entries(au).flatMap(([n, L]) => { const d = D[n], P = d ? arr(L).filter((z) => typeof z.t === 'number' && typeof z.v === 'number').map((z) => ({ t: num(z.t, 0, 0), v: num(z.v, d.d, d.a, d.b) })).sort((y, z) => y.t - z.t) : []; return P.length ? [[n, P] as const] : []; });
+    if (A.length) q.auto = Object.fromEntries(A); return q;
+  });
   const a = num(lp.a, 0, 0), b = num(lp.b, a + 16, 0);
   return {
     ...o, app: 'shigoro', v: VERSION, name: str(o.name, '無題の曲'), bpm: num(o.bpm, 120, 20, 400),
@@ -66,14 +81,14 @@ export function parseSong(text: string): Song {
       return {
         ...t, id: id(t.id), name: str(t.name, 'トラック ' + (i + 1)), color: Math.round(num(t.color, i, 0)) % COLORS.length,
         inst: { ...n, k: str(n.k, 'piano') in INSTS ? str(n.k, 'piano') : 'piano' } as Inst,
-        vol: num(t.vol, 0, MIN_DB, MAX_DB), pan: num(t.pan, 0, -1, 1), mute: !!t.mute, solo: !!t.solo,
+        vol: num(t.vol, 0, MIN_DB, MAX_DB), pan: num(t.pan, 0, -1, 1), mute: !!t.mute, solo: !!t.solo, fx: fxs(t.fx),
         clips: arr(t.clips).map((c) => ({
           ...c, id: id(c.id), at: num(c.at, 0, 0), len: num(c.len, 4, 0.01), off: num(c.off, 0, 0),
           notes: arr(c.notes).filter((x) => typeof x.p === 'number' && typeof x.t === 'number').map((x) => ({ ...x, p: Math.round(num(x.p, 60, 0, 127)), t: num(x.t, 0, 0), d: num(x.d, 0.25, 0.01), v: Math.round(num(x.v, 100, 1, 127)) })),
         })).sort((x, y) => x.at - y.at),
       };
     }),
-    master: { ...ms, vol: num(ms.vol, 0, MIN_DB, MAX_DB) }, loop: { ...lp, on: !!lp.on && b > a, a, b: b > a ? b : a + 16 },
+    master: { ...ms, vol: num(ms.vol, 0, MIN_DB, MAX_DB), fx: fxs(ms.fx) }, loop: { ...lp, on: !!lp.on && b > a, a, b: b > a ? b : a + 16 },
   } as Song;
 }
 export const writeSong = (s: Song): string => JSON.stringify(s);

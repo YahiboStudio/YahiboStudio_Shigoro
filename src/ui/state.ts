@@ -7,10 +7,13 @@ export const S = {
   rev: 1,
   /** 前回ファイルに保存してから変わったか */
   dirty: false,
+  /** 選んでいるトラック（@ は全体） */
   tr: '' as string, clips: new Set<string>(), notes: new Set<Note>(),
   /** ピアノロールで開いているクリップ */
   open: '' as string,
-  low: 'roll' as 'roll' | 'mix', lowH: 330, area: 'tl' as 'tl' | 'roll', side: '' as '' | 'left' | 'right',
+  /** 選んでいるエフェクト・つまみかオートメーションか・動きを見ている項目 */
+  fx: '', fxv: 'knob' as 'knob' | 'auto', fxq: '',
+  low: 'roll' as 'roll' | 'fx' | 'mix', lowH: 330, area: 'tl' as 'tl' | 'roll' | 'fx', side: '' as '' | 'left' | 'right',
   view: { x: 0, ppb: 11 }, roll: { x: 0, ppb: 60, top: 0, rh: 15 },
   grid: '16', snap: true, tool: 'sel' as 'sel' | 'pen', metro: false, dragging: false,
 };
@@ -45,7 +48,7 @@ export const canRedo = (): boolean => redoL.length > 0;
 export function putSong(s: Song): void {
   const ks = new Set([...S.notes].map((n) => n.p + '|' + n.t));
   S.song = s;
-  if (!track()) S.tr = s.tracks[0] ? s.tracks[0].id : '';
+  if (!track() && S.tr !== '@') S.tr = s.tracks[0] ? s.tracks[0].id : '';
   S.clips = new Set(selClips().map((x) => x.c.id));
   const o = findClip(S.open); if (!o) S.open = '';
   S.notes = new Set(o ? o.c.notes.filter((n) => ks.has(n.p + '|' + n.t)) : []);

@@ -30,7 +30,7 @@ export function bar(id: string, cls = '', label = true): string {
   return `<div class="bar ${cls}">${label ? `<span>${b.name}</span>` : ''}<i role="slider" tabindex="0" data-bar="${id}" data-k="bar:${cls}:${id}" aria-label="${b.name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p)}" aria-valuetext="${esc(b.text())}" title="${b.name}" style="--p:${p}%"><i></i></i>${label ? `<b>${b.text()}</b>` : ''}</div>`;
 }
 /** 同じ値のバーを、画面の全部の場所で直す */
-function syncBar(id: string): void {
+export function syncBar(id: string): void {
   const b = barOf(id); if (!b) return;
   document.querySelectorAll<HTMLElement>(`[data-bar="${CSS.escape(id)}"]`).forEach((e) => {
     const p = clamp(b.pos(), 0, 1) * 100; e.style.setProperty('--p', p + '%'); e.setAttribute('aria-valuenow', String(Math.round(p))); e.setAttribute('aria-valuetext', b.text());
@@ -117,9 +117,9 @@ let tt = 0;
 export function toast(s: string, err = false): void { const t = $('#toast'); t.textContent = s; t.className = err ? 'on err' : 'on'; clearTimeout(tt); tt = window.setTimeout(() => { t.className = ''; }, err ? 7000 : 3500); }
 export const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 /** ダイアログ。押したボタンの値と、入力を返す（閉じたら null） */
-export function dialog(title: string, body: string, btns: [string, string][]): Promise<{ v: string; form: FormData } | null> {
-  const d = document.createElement('dialog');
-  d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${body}<div class="btns">${btns.map(([v, t], i) => `<button value="${v}" class="${i === btns.length - 1 ? 'go' : 'bt'}"${v === '' ? ' formnovalidate' : ''}>${t}</button>`).join('')}</div></form>`;
+export function dialog(title: string, body: string, btns: [string, string][], cls = ''): Promise<{ v: string; form: FormData } | null> {
+  const d = document.createElement('dialog'); d.className = cls;
+  d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${body}<div class="btns">${btns.map(([v, t], i) => `<button value="${v}" class="${v && i === btns.length - 1 ? 'go' : 'bt'}"${v === '' ? ' formnovalidate' : ''}>${t}</button>`).join('')}</div></form>`;
   document.body.appendChild(d); d.showModal();
   // Enter は、いちばん右の主なボタンを押したことにする
   d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); d.querySelector<HTMLElement>('.btns .go')?.click(); } });
