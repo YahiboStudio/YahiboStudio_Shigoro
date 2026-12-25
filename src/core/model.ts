@@ -23,6 +23,8 @@ export interface Song {
   bpm: number; sig: [number, number]; key: { root: number; minor: boolean };
   sections: Section[]; tracks: Track[];
   master: { vol: number; fx: Fx[] }; loop: { on: boolean; a: number; b: number };
+  /** Matsuko Editor に送った曲の印。素材の shg と同じ値 */
+  link?: string;
 }
 
 export const MIN_DB = -60, MAX_DB = 6;
@@ -71,6 +73,7 @@ export function parseSong(text: string): Song {
     if (A.length) q.auto = Object.fromEntries(A); return q;
   });
   const a = num(lp.a, 0, 0), b = num(lp.b, a + 16, 0);
+  if (typeof o.link !== 'string' || !o.link) delete o.link;
   return {
     ...o, app: 'shigoro', v: VERSION, name: str(o.name, '無題の曲'), bpm: num(o.bpm, 120, 20, 400),
     sig: [Math.round(num(sg[0], 4, 1, 32)), [1, 2, 4, 8, 16].includes(den) ? den : 4],

@@ -1,5 +1,6 @@
 // ファイルの読み書き。デスクトップ版は Rust（src-tauri）、ブラウザ版は File System Access API か、ダウンロードを使う
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { songInWav } from '../core/wav';
 
 export const DESK = '__TAURI_INTERNALS__' in window;
 /** 開いているファイル。desk は場所、web はハンドル */
@@ -10,8 +11,9 @@ const TYPES: Record<string, object> = {
   shigoro: { description: 'Shigoro の曲', accept: { 'application/x-shigoro': ['.shigoro'] } },
   wav: { description: 'WAV', accept: { 'audio/wav': ['.wav'] } },
 };
+const OPEN = { description: 'Shigoro の曲', accept: { 'application/x-shigoro': ['.shigoro'], 'audio/wav': ['.wav'] } };
 const aborted = (e: unknown): boolean => e instanceof DOMException && e.name === 'AbortError';
-export const baseName = (p: string): string => (p.split(/[\\/]/).pop() || p).replace(/\.shigoro$/i, '');
+export const baseName = (p: string): string => (p.split(/[\\/]/).pop() || p).replace(/\.(shigoro|wav)$/i, '');
 /** ファイル名に使えない文字を直す */
 export const safeName = (s: string): string => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').slice(0, 100) || '無題の曲';
 
@@ -29,14 +31,36 @@ export async function pickOut(name: string, ext: 'shigoro' | 'wav'): Promise<Out
 /** 今のファイルに上書きする */
 export const writeRef = (r: NonNullable<Ref>, d: Uint8Array): Promise<void> => ('path' in r ? writePath(r.path, d) : writeHandle(r.handle, d));
 export interface In { ref: Ref; name: string; text: string }
+/** 選んだファイルから曲を読む。Shigoro で送った WAV なら、中の曲を新しい曲として開く */
+export async function readFile(f: File, handle?: FileSystemFileHandle): Promise<In> {
+  const wav = /\.wav$/i.test(f.name); if (!wav) return { ref: handle ? { handle } : null, name: baseName(f.name), text: await f.text() };
+  const text = await songInWav(f); if (!text) throw new Error('この WAV には、Shigoro の曲のデータがありません'); return { ref: null, name: baseName(f.name), text };
+}
 export async function pickOpen(): Promise<In | null> {
   if (DESK) { const path = await invoke<string | null>('pick_open'); return path ? readPath(path) : null; }
   if (W.showOpenFilePicker) {
-    try { const [handle] = await W.showOpenFilePicker({ types: [TYPES.shigoro] }); return { ref: { handle }, name: baseName(handle.name), text: await (await handle.getFile()).text() }; } catch (e) { if (aborted(e)) return null; throw e; }
+    try { const [handle] = await W.showOpenFilePicker({ types: [OPEN] }); return await readFile(await handle.getFile(), handle); } catch (e) { if (aborted(e)) return null; throw e; }
   }
-  return new Promise((ok) => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.shigoro'; i.onchange = async () => { const f = i.files?.[0]; ok(f ? { ref: null, name: baseName(f.name), text: await f.text() } : null); }; i.addEventListener('cancel', () => ok(null)); i.click(); });
+  const f = await input('.shigoro,.wav'); return f ? readFile(f) : null;
 }
-export async function readPath(path: string): Promise<In> { return { ref: { path }, name: baseName(path), text: await invoke<string>('read_song', { path }) }; }
+const input = (accept: string): Promise<File | null> => new Promise((ok) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => ok(i.files?.[0] || null); i.addEventListener('cancel', () => ok(null)); i.click(); });
+export async function readPath(path: string): Promise<In> { return { ref: /\.wav$/i.test(path) ? null : { path }, name: baseName(path), text: await invoke<string>('read_song', { path }) }; }
+
+/* ---------- 映像・Matsuko Editor（link.ts・pic.ts から） ---------- */
+export const pickVideo = (): Promise<File | string | null> => (DESK ? invoke<string | null>('pick_video') : input('video/*'));
+/** デスクトップ版で、映像のファイルを読めるようにする */
+export const allowMedia = (paths: string[]): Promise<void> => (DESK ? invoke('allow_media', { paths }) : Promise.resolve());
+/** 映像を再生する URL。WebKitGTK（Linux）は asset: の映像を再生できないので、読み込んで渡す */
+export async function mediaUrl(path: string): Promise<string> {
+  await allowMedia([path]); if (!/Linux/.test(navigator.userAgent)) return convertFileSrc(path);
+  return URL.createObjectURL(new Blob([await invoke<ArrayBuffer>('read_media', { path })], { type: /webm$/i.test(path) ? 'video/webm' : 'video/mp4' }));
+}
+/** 「ミュージック/Shigoro」に、新しい名前で書く。場所を返す */
+export const writeMusic = (name: string, d: Uint8Array): Promise<string> => invoke('write_music', d, { headers: { 'x-name': encodeURIComponent(name) } });
+export const linkHas = (): Promise<boolean> => invoke('link_has');
+export const linkSend = (item: object): Promise<void> => invoke('link_send', { item });
+export const linkOpen = (): Promise<void> => invoke('link_open');
+export const linkTake = (): Promise<unknown[]> => invoke('link_take');
 
 /* ---------- 自動保存（IndexedDB） ---------- */
 export interface Auto { text: string; dirty: boolean; ref: Ref; at: number }

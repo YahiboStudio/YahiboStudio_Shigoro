@@ -41,6 +41,8 @@ export function commit(before: string): boolean {
   redoL = []; changed(); return true;
 }
 export function edit(fn: () => void): void { const b = snapshot(); fn(); commit(b); }
+/** 元に戻す操作に入れない変更（送った印）があったとき */
+export const marked = (): void => changed();
 function changed(): void { S.rev++; S.dirty = true; hooks.change.forEach((f) => f()); draw(); }
 export const canUndo = (): boolean => undoL.length > 0;
 export const canRedo = (): boolean => redoL.length > 0;
@@ -56,7 +58,8 @@ export function putSong(s: Song): void {
 function step(from: string[], to: string[]): void {
   if (S.dragging) return;
   const j = from.pop(); if (!j) return;
-  to.push(snapshot()); putSong(JSON.parse(j)); changed();
+  // Matsuko Editor に送った印は、元に戻しても残す
+  const k = S.song.link; to.push(snapshot()); const n = JSON.parse(j) as Song; if (k) n.link = k; putSong(n); changed();
 }
 export const undo = (): void => step(undoL, redoL);
 export const redo = (): void => step(redoL, undoL);

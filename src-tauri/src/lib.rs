@@ -1,5 +1,6 @@
 //! Shigoro のデスクトップ版。画面と音はブラウザ版と同じもの（dist）を使い、ここではファイルだけを受け持つ
 mod files;
+mod link;
 
 use files::{is_song, message, with_ext, write_atomic, Files};
 use std::path::PathBuf;
@@ -55,7 +56,7 @@ async fn pick_open(app: AppHandle) -> Result<Option<String>, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog()
         .file()
-        .add_filter(label("shigoro"), &["shigoro"])
+        .add_filter(label("shigoro"), &["shigoro", "wav"])
         .pick_file(move |p| {
             let _ = tx.send(p);
         });
@@ -131,8 +132,20 @@ pub fn run() {
             pick_open,
             read_song,
             write_file,
-            opened_file
+            opened_file,
+            link::link_has,
+            link::link_send,
+            link::link_take,
+            link::link_open,
+            link::write_music,
+            link::allow_media,
+            link::read_media,
+            link::pick_video
         ])
+        .setup(|app| {
+            link::register(app.handle());
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .expect("Shigoro を起動できませんでした")
         .run(|_app, _e| {

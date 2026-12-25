@@ -1,5 +1,9 @@
 // アイコン（24×24）。画面の色に合わせて currentColor で描く
 const ICO: Record<string, string> = {
+  film: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 5h18v14H3zM7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4"/></g>',
+  x: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M6 6l12 12M18 6L6 18"/></g>',
+  prev: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M7 5v14M18 6l-7 6 7 6"/></g>',
+  next: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M17 5v14M6 6l7 6-7 6"/></g>',
   note: '<path d="M9 5l11-2v13a3 2.600 0 1 1-2-2.500V7l-7 1.300V18a3 2.600 0 1 1-2-2.500z"/>',
   seam: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M12 3v18M3 12c2-6 4-6 6 0M15 12c2 6 4 6 6 0"/></g>',
   send: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4 5h9M4 19h9M4 5v14M10 12h10M16 8l4 4-4 4"/></g>',

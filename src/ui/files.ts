@@ -3,6 +3,7 @@ import { ACT, dialog, errText, toast } from './dom';
 import { S, draw, hooks, openSong, snapshot } from './state';
 import * as H from './host';
 import * as PL from './player';
+import { restorePic, setPic } from './pic';
 import { newSong, parseSong, writeSong } from '../core/model';
 
 let ref: H.Ref = null, own = false, timer = 0, busy = false;
@@ -38,22 +39,27 @@ export async function save(as = false): Promise<boolean> {
 }
 async function load(f: H.In | null): Promise<void> {
   if (!f) return;
-  try { const s = parseSong(f.text); PL.reset(); ref = f.ref; openSong(s); } catch (e) { toast(errText(e), true); }
+  try { const s = parseSong(f.text); PL.reset(); ref = f.ref; setPic(null); openSong(s); } catch (e) { toast(errText(e), true); }
 }
 export async function openFile(): Promise<void> { if (!(await sure())) return; try { await load(await H.pickOpen()); } catch (e) { toast(errText(e), true); } }
-export async function openText(name: string, text: string): Promise<void> { if (await sure()) await load({ ref: null, name, text }); }
+export async function openDrop(f: File): Promise<void> { if (!(await sure())) return; try { await load(await H.readFile(f)); } catch (e) { toast(errText(e), true); } }
+/** 受け取った曲（null なら新しい曲）を開く。やめたら false。読めなければ Error */
+export async function take(text: string | null): Promise<boolean> {
+  const s = text === null ? newSong() : parseSong(text); if (!(await sure())) return false; PL.reset(); ref = null; openSong(s); return true;
+}
 export async function openPath(p: string): Promise<void> { if (!(await sure())) return; try { await load(await H.readPath(p)); } catch (e) { toast(errText(e), true); } }
 Object.assign(ACT, {
-  new: async () => { if (await sure()) { PL.reset(); ref = null; openSong(newSong()); } },
+  new: async () => { if (await sure()) { PL.reset(); ref = null; setPic(null); openSong(newSong()); } },
   open: openFile, save: () => void save(),
 });
 /** 前回の曲を開く。読めなければ、消さずに別の名前で残す */
-export async function restore(): Promise<void> {
+export async function restore(): Promise<boolean> {
   own = await H.ownAuto();
   try {
     const a = await H.kvGet<H.Auto>('auto');
-    if (!own) { toast('別のタブで開いているため、このタブでは自動保存されません', true); return; }
-    if (!a) return;
+    if (!own) { toast('別のタブで開いているため、このタブでは自動保存されません', true); return false; }
+    await restorePic(); if (!a) return true;
     try { const s = parseSong(a.text); ref = a.ref; openSong(s, a.dirty); } catch (e) { await H.kvSet('broken-' + a.at, a); toast('前回の曲を開けませんでした：' + errText(e), true); }
   } catch (e) { own = false; toast('自動保存を使えません：' + errText(e), true); }
+  return own;
 }

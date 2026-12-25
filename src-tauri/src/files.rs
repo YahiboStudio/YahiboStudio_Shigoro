@@ -2,7 +2,7 @@
 use std::{
     collections::HashSet,
     fs,
-    io::{self, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -60,7 +60,35 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     r
 }
 
+/// Shigoro で送った WAV に入っている曲のデータ（src/core/wav.ts の shgr）
+fn song_in_wav(path: &Path) -> io::Result<Option<String>> {
+    let mut f = fs::File::open(path)?;
+    let mut h = [0u8; 12];
+    if f.read_exact(&mut h).is_err() || &h[..4] != b"RIFF" || &h[8..] != b"WAVE" {
+        return Ok(None);
+    }
+    let mut c = [0u8; 8];
+    while f.read_exact(&mut c).is_ok() {
+        let n = u64::from(u32::from_le_bytes([c[4], c[5], c[6], c[7]]));
+        if &c[..4] == b"shgr" {
+            let mut s = String::new();
+            f.take(n.min(MAX_SONG)).read_to_string(&mut s)?;
+            return Ok(Some(s));
+        }
+        f.seek(SeekFrom::Current((n + n % 2) as i64))?;
+    }
+    Ok(None)
+}
+
 pub fn read_song(path: &Path) -> Result<String, String> {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+    {
+        return song_in_wav(path)
+            .map_err(|e| message(&e))?
+            .ok_or_else(|| "この WAV には、Shigoro の曲のデータがありません".into());
+    }
     if !is_song(path) {
         return Err("Shigoro の曲ではありません".into());
     }
@@ -108,6 +136,20 @@ mod tests {
         let d = dir("fail");
         assert!(write_atomic(&d.join("ない場所/a.shigoro"), b"x").is_err());
         assert_eq!(fs::read_dir(&d).unwrap().count(), 0);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn wavの中の曲() {
+        let d = dir("wav");
+        let p = d.join("a.wav");
+        let mut w = b"RIFF\0\0\0\0WAVEfmt \x03\0\0\0abc\0data\x02\0\0\0xy".to_vec();
+        fs::write(&p, &w).unwrap();
+        assert!(read_song(&p).is_err());
+        w.extend(b"shgr\x06\0\0\0");
+        w.extend("曲曲".as_bytes());
+        fs::write(&p, &w).unwrap();
+        assert_eq!(read_song(&p).unwrap(), "曲曲");
         fs::remove_dir_all(d).unwrap();
     }
 

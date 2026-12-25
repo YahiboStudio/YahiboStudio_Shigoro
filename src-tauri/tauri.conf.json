@@ -14,7 +14,8 @@
       { "label": "main", "title": "Shigoro", "width": 1440, "height": 900, "minWidth": 900, "minHeight": 600, "center": true, "backgroundColor": "#121212", "dragDropEnabled": false }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob: asset: http://asset.localhost; media-src 'self' blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost",
+      "assetProtocol": { "enable": true, "scope": [] }
     }
   },
   "bundle": {
