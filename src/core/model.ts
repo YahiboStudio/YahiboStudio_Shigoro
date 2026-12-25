@@ -1,0 +1,79 @@
+// 曲のデータ（.shigoro ファイルの中身。JSON）
+//
+// - 時間の単位は「拍」（4 分音符 = 1）。テンポを変えても、データは変わらない
+// - 項目を足すときは「なくても動く項目」にし、読むときに初期値を入れる。知らない項目は消さずに残す
+// - 形を変えるときは VERSION を上げ、前の形を読んで直す処理を parseSong に足す
+import { INSTS, type Inst } from './synth';
+
+export const VERSION = 1;
+/** ノート：高さ（0〜127。60 が中央のド）・始まり（クリップの中の拍）・長さ（拍）・強さ（1〜127） */
+export interface Note { p: number; t: number; d: number; v: number }
+/** クリップ：at 位置・len 長さ・off 中身のどこから見せるか（どれも拍） */
+export interface Clip { id: string; at: number; len: number; off: number; notes: Note[] }
+export interface Track { id: string; name: string; color: number; inst: Inst; vol: number; pan: number; mute: boolean; solo: boolean; clips: Clip[] }
+/** 曲の区間（イントロ・サビなど）。at・len は拍 */
+export interface Section { id: string; name: string; at: number; len: number }
+export interface Song {
+  app: 'shigoro'; v: number; name: string;
+  bpm: number; sig: [number, number]; key: { root: number; minor: boolean };
+  sections: Section[]; tracks: Track[];
+  master: { vol: number }; loop: { on: boolean; a: number; b: number };
+}
+
+export const MIN_DB = -60, MAX_DB = 6;
+export const COLORS = ['#e08a78', '#d9ae62', '#9dbb74', '#6db5ae', '#7f9fd0', '#a98cc8', '#cc86a6'];
+export const SIGS: [number, number][] = [[4, 4], [3, 4], [2, 4], [5, 4], [6, 8], [7, 8], [9, 8], [12, 8]];
+
+let seq = 0;
+export const uid = (): string => Date.now().toString(36) + (seq++).toString(36) + Math.floor(Math.random() * 1679616).toString(36);
+export const clamp = (x: number, a: number, b: number): number => Math.max(a, Math.min(b, x));
+/** 計算の誤差がたまらないよう、960 分の 1 拍より細かい 1/10 万拍で丸める */
+export const r5 = (x: number): number => Math.round(x * 1e5) / 1e5 || 0;
+
+export function newTrack(k: string, name: string, color: number): Track {
+  return { id: uid(), name, color: color % COLORS.length, inst: { k }, vol: -6, pan: 0, mute: false, solo: false, clips: [] };
+}
+export function newSong(): Song {
+  return {
+    app: 'shigoro', v: VERSION, name: '無題の曲', bpm: 120, sig: [4, 4], key: { root: 0, minor: false }, sections: [],
+    tracks: [newTrack('drums', 'ドラム', 0), newTrack('bass', 'ベース', 1), newTrack('piano', 'コード', 2), newTrack('lead', 'メロディー', 3)],
+    master: { vol: 0 }, loop: { on: false, a: 0, b: 16 },
+  };
+}
+
+const num = (x: unknown, d: number, a = -Infinity, b = Infinity): number => (typeof x === 'number' && isFinite(x) ? clamp(x, a, b) : d);
+const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
+const arr = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []);
+const str = (x: unknown, d: string): string => (typeof x === 'string' ? x : d);
+
+/** 読む。足りない項目に初期値を入れ、範囲を超えた値を直す。Shigoro の曲でなければ Error */
+export function parseSong(text: string): Song {
+  let raw: unknown;
+  try { raw = JSON.parse(text.replace(/^\ufeff/, '')); } catch { throw new Error('ファイルを読み込めません。壊れている可能性があります'); }
+  const o = obj(raw);
+  if (o.app !== 'shigoro' || !Array.isArray(o.tracks)) throw new Error('Shigoro の曲ではありません');
+  if (num(o.v, 1) > VERSION) throw new Error('新しいバージョンの Shigoro で作られた曲です。Shigoro を更新してください');
+  const ids = new Set<string>(), id = (x: unknown): string => { let s = str(x, ''); if (!s || ids.has(s)) s = uid(); ids.add(s); return s; };
+  const sg = Array.isArray(o.sig) ? o.sig : [], den = num(sg[1], 4), key = obj(o.key), lp = obj(o.loop), ms = obj(o.master);
+  const a = num(lp.a, 0, 0), b = num(lp.b, a + 16, 0);
+  return {
+    ...o, app: 'shigoro', v: VERSION, name: str(o.name, '無題の曲'), bpm: num(o.bpm, 120, 20, 400),
+    sig: [Math.round(num(sg[0], 4, 1, 32)), [1, 2, 4, 8, 16].includes(den) ? den : 4],
+    key: { ...key, root: ((Math.round(num(key.root, 0)) % 12) + 12) % 12, minor: !!key.minor },
+    sections: arr(o.sections).map((s) => ({ ...s, id: id(s.id), name: str(s.name, ''), at: num(s.at, 0, 0), len: num(s.len, 16, 0.25) })).sort((x, y) => x.at - y.at),
+    tracks: arr(o.tracks).map((t, i) => {
+      const n = obj(t.inst);
+      return {
+        ...t, id: id(t.id), name: str(t.name, 'トラック ' + (i + 1)), color: Math.round(num(t.color, i, 0)) % COLORS.length,
+        inst: { ...n, k: str(n.k, 'piano') in INSTS ? str(n.k, 'piano') : 'piano' } as Inst,
+        vol: num(t.vol, 0, MIN_DB, MAX_DB), pan: num(t.pan, 0, -1, 1), mute: !!t.mute, solo: !!t.solo,
+        clips: arr(t.clips).map((c) => ({
+          ...c, id: id(c.id), at: num(c.at, 0, 0), len: num(c.len, 4, 0.01), off: num(c.off, 0, 0),
+          notes: arr(c.notes).filter((x) => typeof x.p === 'number' && typeof x.t === 'number').map((x) => ({ ...x, p: Math.round(num(x.p, 60, 0, 127)), t: num(x.t, 0, 0), d: num(x.d, 0.25, 0.01), v: Math.round(num(x.v, 100, 1, 127)) })),
+        })).sort((x, y) => x.at - y.at),
+      };
+    }),
+    master: { ...ms, vol: num(ms.vol, 0, MIN_DB, MAX_DB) }, loop: { ...lp, on: !!lp.on && b > a, a, b: b > a ? b : a + 16 },
+  } as Song;
+}
+export const writeSong = (s: Song): string => JSON.stringify(s);
