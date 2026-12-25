@@ -117,7 +117,7 @@ const feelB = (o: () => K.Feel): Record<string, BD> => ({ swing: { n: 'ノリ', 
 const bars = (n: string, o: () => { bars: number }, b = 16): BD => ({ n, a: 1, b, d: 4, t: (v) => v + ' 小節', g: () => o().bars, w: (v) => { o().bars = v; } });
 const pre = (p: string, o: Record<string, BD>): Record<string, BD> => Object.fromEntries(Object.entries(o).map(([k, v]) => [p + '.' + k, v]));
 const B: Record<string, BD> = {
-  'c.odd': { n: '意外さ', a: 0, b: 100, d: 20, t: pc, g: () => L.c.odd, w: (v) => { L.c.odd = v; } },
+  'c.odd': { n: '意外性', a: 0, b: 100, d: 20, t: pc, g: () => L.c.odd, w: (v) => { L.c.odd = v; } },
   'm.dens': { n: '細かさ', a: 0, b: 100, d: 45, t: pc, g: () => L.m.dens, w: (v) => { L.m.dens = v; } }, 'm.reg': { n: '高さ', a: 55, b: 88, d: 72, t: (v) => 'C C# D D# E F F# G G# A A# B'.split(' ')[v % 12] + (Math.floor(v / 12) - 1), g: () => L.m.reg, w: (v) => { L.m.reg = v; } }, 'm.rep': { n: '繰り返し', a: 0, b: 100, d: 70, t: pc, g: () => L.m.rep, w: (v) => { L.m.rep = v; } },
   ...pre('r', feelB(() => L.r)), 'r.bars': bars('長さ', () => L.r), 'n.amt': { n: '変える量', a: 5, b: 100, d: 50, s: 5, t: pc, g: () => L.n.amt, w: (v) => { L.n.amt = v; } },
   'w.n': { n: 'ポケット', a: 2, b: 32, d: 16, t: String, g: () => ring().n, w: (v) => K.resize(ring(), v) }, 'w.k': { n: '印', a: 0, b: 32, d: 4, t: String, g: () => K.marks(ring()), w: (v) => { const r = ring(), k = Math.min(v, r.n); if (k !== K.marks(r)) r.hits = K.euclid(k, r.n); } }, 'w.rot': { n: '回転', a: 0, b: 31, d: 0, t: String, g: () => ring().rot, w: (v) => { ring().rot = Math.min(v, ring().n - 1); } },
