@@ -3,6 +3,7 @@
 // - 時間の単位は「拍」（4 分音符 = 1）。テンポを変えても、データは変わらない
 // - 項目を足すときは「なくても動く項目」にし、読むときに初期値を入れる。知らない項目は消さずに残す
 // - 形を変えるときは VERSION を上げ、前の形を読んで直す処理を parseSong に足す
+import { cleanIv } from './scale';
 import { INSTS, type Inst } from './synth';
 import { FX, defaults } from './fxdefs';
 
@@ -20,7 +21,7 @@ export interface Track { id: string; name: string; color: number; inst: Inst; vo
 export interface Section { id: string; name: string; at: number; len: number }
 export interface Song {
   app: 'shigoro'; v: number; name: string;
-  bpm: number; sig: [number, number]; key: { root: number; minor: boolean };
+  bpm: number; sig: [number, number]; key: { root: number; minor: boolean; scale?: string; notes?: number[] };
   sections: Section[]; tracks: Track[];
   master: { vol: number; fx: Fx[] }; loop: { on: boolean; a: number; b: number };
   /** Matsuko Editor に送った曲の印。素材の shg と同じ値 */
@@ -54,6 +55,11 @@ const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object'
 const arr = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []);
 const str = (x: unknown, d: string): string => (typeof x === 'string' ? x : d);
 
+function keyOf(o: Record<string, unknown>): Song['key'] {
+  const k = { ...o, root: ((Math.round(num(o.root, 0)) % 12) + 12) % 12, minor: !!o.minor } as Song['key'];
+  if (typeof o.scale !== 'string' || !o.scale) delete k.scale; if (Array.isArray(o.notes)) k.notes = cleanIv(o.notes); else delete k.notes; return k;
+}
+
 /** 読む。足りない項目に初期値を入れ、範囲を超えた値を直す。Shigoro の曲でなければ Error */
 export function parseSong(text: string): Song {
   let raw: unknown;
@@ -77,7 +83,7 @@ export function parseSong(text: string): Song {
   return {
     ...o, app: 'shigoro', v: VERSION, name: str(o.name, '無題の曲'), bpm: num(o.bpm, 120, 20, 400),
     sig: [Math.round(num(sg[0], 4, 1, 32)), [1, 2, 4, 8, 16].includes(den) ? den : 4],
-    key: { ...key, root: ((Math.round(num(key.root, 0)) % 12) + 12) % 12, minor: !!key.minor },
+    key: keyOf(key),
     sections: arr(o.sections).map((s) => ({ ...s, id: id(s.id), name: str(s.name, ''), at: num(s.at, 0, 0), len: num(s.len, 16, 0.25) })).sort((x, y) => x.at - y.at),
     tracks: arr(o.tracks).map((t, i) => {
       const n = obj(t.inst);

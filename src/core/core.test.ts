@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { newSong, newTrack, parseSong, writeSong, type Clip, type Song } from './model';
 import { carve, quantize, roomAt, songEnd, splitClip, trimLeft } from './edit';
 import { events, mixdown, mixLen, NoteCache, peakOf, trackGain } from './mixdown';
-import { barLen, beatIn, inKey, posText } from './time';
+import { barLen, beatIn, posText } from './time';
+import { inKey } from './scale';
 import { writeWav } from './wav';
 
 const clip = (id: string, at: number, len: number, notes: Clip['notes'] = []): Clip => ({ id, at, len, off: 0, notes });

@@ -1,14 +1,14 @@
-// さいころ・ルーレット・スロット・ポーカーの計算。どれも普通のノートと区間を作る。
+// 役割：さいころ＝コードとベース・ルーレット＝ドラム・スロット＝メロディー・ポーカー＝構成。どれも普通のノートと区間を作る。
 // 乱数は番号（seed）から決まり、同じ番号・同じ設定なら、いつも同じ結果になる
 import { COLORS, clamp, newFx, newTrack, r5, uid, type Clip, type Fx, type Note, type Song, type Track } from './model';
 import { carve, sortNotes } from './edit';
-import { barLen } from './time';
+import { withScale } from './scale';
 import { isDrum, type Inst } from './synth';
-import { bassPitch, chordOf, mod, pcs, safe, shift, stepAt, voicing, type Chord, type Key, type Step } from './theory';
+import { bassPitch, chordOf, mod, scale, shift, stepAt, tones, voicing, type Chord, type Key, type Step } from './theory';
 
 export type Role = 'drums' | 'bass' | 'chord' | 'mel';
 /** 曲に入れるひとまとまり：at・len は拍（入れる位置から） */
-export interface Part { role: Role; at: number; len: number; notes: Note[] }
+export interface Part { role: Role; at: number; len: number; notes: Note[]; tr?: string }
 export const ROLE: Record<Role, string> = { drums: 'ドラム', bass: 'ベース', chord: 'コード', mel: 'メロディー' };
 
 /* ---------- 乱数 ---------- */
@@ -58,7 +58,7 @@ export function bassLine(P: Step[], pat: string, len: number, bar: number, busy 
   return out;
 }
 
-/* ---------- スロットの型 ---------- */
+/* ---------- 型（ルーレットの輪・さいころの弾き方） ---------- */
 const DR: Record<string, number> = { k: 36, s: 38, c: 39, r: 37, h: 42, o: 46, y: 51, b: 56, t: 54, m: 70, l: 41, g: 45, u: 48 };
 /** ドラム：X 強い・x ふつう・o 複雑さ 40 % から・+ 複雑さ 70 % から */
 export interface Style { n: string; g: 0 | 1 | 2; d: Record<string, string>; b: string; c: string }
@@ -77,11 +77,6 @@ export const STYLES: Style[] = [
   { n: 'ローファイ', g: 2, d: { k: 'X......o.xx.....', s: '....X.......X..+', h: 'x.x.xox.x.x.x.xo', m: '..+...+...+...+.' }, b: '0---..0---5-..a-', c: 'X------x--------' },
   { n: 'アンビエント', g: 2, d: { k: 'X...............', y: '....o.......o...', m: '..o...+...o...+.' }, b: '0---------------', c: 'X---------------' },
 ];
-export function drums(d: Record<string, string>, len: number, bar: number, cx: number, v = 1): Note[] {
-  const out: Note[] = [];
-  for (const k in d) each16(len, bar, (t, i) => { const c = d[k][i % 16], a = c === 'X' ? 112 : c === 'x' ? 88 : c === 'o' && cx >= 40 ? 62 : c === '+' && cx >= 70 ? 56 : 0; if (a) out.push({ p: DR[k], t, d: 0.25, v: Math.round(a * v) }); });
-  return out;
-}
 const FILLS = ['............s.ss', '........s.s.ssss', '........u.uug.ll', 's..s..s.ssssssss', '......s.u.g.l.l.', '........s.sus.gl'];
 /** 最後の小節の後ろ半分を、おかずに差し替える */
 export function fill(L: Note[], len: number, bar: number, k: number): Note[] {
@@ -95,38 +90,35 @@ export function stab(L: Note[], role: Role, len: number): Note[] {
   if (role === 'drums') return [...S, { p: 36, t: a, d: 0.25, v: 120 }, { p: 38, t: a, d: 0.25, v: 116 }, { p: 49, t: a, d: 0.5, v: 112 }];
   const u = L.filter((x) => x.t < a + 0.5 && x.t + x.d > a - 0.25), P = [...new Set((u.length ? u : L.slice(-1)).map((x) => x.p))]; return [...S, ...P.map((p) => ({ p, t: a, d: 0.4, v: 114 }))];
 }
-export interface Slot { r: number[]; lock: boolean[]; fam: number; cx: number; swing: number; bars: number; fill: boolean; stab: boolean; seed: number }
-export function spinSlot(s: Slot, seed: number): Slot { const W = STYLES.map((x) => (s.fam < 0 || x.g === s.fam ? 1 : 0)); return { ...s, seed, r: s.r.map((x, i) => (s.lock[i] ? x : pick(W, rng(seed, i)()))) }; }
-export const slotHit = (s: Slot): string => (s.r[0] === s.r[1] && s.r[1] === s.r[2] ? `3 つとも${STYLES[s.r[0]].n}` : s.r.every((x) => STYLES[x].g === STYLES[s.r[0]].g) ? `3 つとも${FAM[STYLES[s.r[0]].g]}系` : '');
-export function slotParts(s: Slot, P: Step[], bar: number): Part[] {
-  const len = s.bars * bar, f: Feel = { swing: s.swing, hum: 12, acc: 20 };
-  const L: [Role, Note[]][] = [['drums', drums(STYLES[s.r[0]].d, len, bar, s.cx)], ['bass', bassLine(P, STYLES[s.r[1]].b, len, bar, Math.max(0, s.cx - 45) / 55, s.seed)], ['chord', comp(P, STYLES[s.r[2]].c, len, bar)]];
-  return L.map(([role, N], i) => { let n = N; if (s.fill && !i) n = fill(n, len, bar, s.seed); if (s.stab && len > 2) n = stab(n, role, len); return { role, at: 0, len, notes: feel(n, f, s.seed + i, len) }; });
-}
-
 /* ---------- ルーレット ---------- */
-export interface Ring { p: number; n: number; hits: boolean[]; rot: number; lock: boolean }
+/** v：印ごとの強さ（型から作った輪だけ） */
+export interface Ring { p: number; n: number; hits: boolean[]; rot: number; lock: boolean; v?: number[] }
 /** par：輪の 1 周をそろえる（false なら 1 マスの長さをそろえ、少しずつずれる）・grid 1 マスの拍 */
-export interface Wheel { rings: Ring[]; par: boolean; grid: number; bars: number; swing: number; hum: number; acc: number; seed: number }
+export interface Wheel { rings: Ring[]; par: boolean; grid: number; bars: number; swing: number; hum: number; acc: number; seed: number; fill?: boolean; stab?: boolean }
 /** k 個の印を n 個のポケットに、できるだけ均等に置く */
 export const euclid = (k: number, n: number): boolean[] => Array.from({ length: n }, (_, i) => (i * k) % n < k);
 export const hitAt = (r: Ring, i: number): boolean => r.hits[mod(i - r.rot, r.n)];
 export const marks = (r: Ring): number => r.hits.filter(Boolean).length;
-export function resize(r: Ring, n: number): void { const k = marks(r); r.hits = euclid(Math.max(k ? 1 : 0, Math.min(n, Math.round((k * n) / r.n))), n); r.n = n; r.rot = mod(r.rot, n); }
+export function resize(r: Ring, n: number): void { const k = marks(r); r.hits = euclid(Math.max(k ? 1 : 0, Math.min(n, Math.round((k * n) / r.n))), n); r.n = n; r.rot = mod(r.rot, n); delete r.v; }
+/** 型を輪にする。1 周は 1 小節 */
+export function styleRings(i: number, bar: number): Ring[] {
+  const n = Math.max(1, Math.round(bar * 4)); return Object.entries(STYLES[i].d).map(([k, p]) => { const c = Array.from({ length: n }, (_, j) => p[j % 16]); return { p: DR[k], n, hits: c.map((x) => /[Xxo]/.test(x)), rot: 0, lock: false, v: c.map((x) => (x === 'X' ? 112 : x === 'x' ? 88 : 62)) }; }).filter((r) => marks(r));
+}
 const DENS: Record<number, [number, number]> = { 36: [0.18, 0.34], 38: [0.1, 0.2], 39: [0.1, 0.2], 37: [0.15, 0.4], 42: [0.45, 0.9], 46: [0.1, 0.3], 51: [0.3, 0.6], 70: [0.5, 1], 54: [0.25, 0.5] };
 export function spinWheel(w: Wheel, seed: number): Wheel {
   return { ...w, seed, rings: w.rings.map((r, i) => {
     if (r.lock) return r; const q = rng(seed, i), [a, b] = DENS[r.p] || [0.12, 0.35], k = clamp(Math.round(r.n * (a + (b - a) * q())), 1, r.n), x = q();
     // キックは頭に、スネアは 2 拍目に置くことを多くする
     const rot = r.p === 36 ? (x < 0.7 ? 0 : Math.floor(q() * r.n)) : (r.p === 38 || r.p === 39) && x < 0.65 ? Math.round(1 / w.grid) % r.n : Math.floor(q() * r.n);
-    return { ...r, hits: euclid(k, r.n), rot };
+    const o = { ...r, hits: euclid(k, r.n), rot }; delete o.v; return o;
   }) };
 }
 /** 輪の 1 マスの長さ（拍） */
 export const pocket = (w: Wheel, r: Ring, bar: number): number => (w.par ? bar / r.n : w.grid);
 export function wheelParts(w: Wheel, bar: number): Part[] {
-  const len = w.bars * bar, L: Note[] = [];
-  for (const r of w.rings) { const st = pocket(w, r, bar); for (let i = 0; i * st < len - 1e-6; i++) if (hitAt(r, i)) L.push({ p: r.p, t: r5(i * st), d: r5(Math.min(0.25, st)), v: r.p === 36 || r.p === 38 ? 108 : 86 }); }
+  const len = w.bars * bar; let L: Note[] = [];
+  for (const r of w.rings) { const st = pocket(w, r, bar); for (let i = 0; i * st < len - 1e-6; i++) if (hitAt(r, i)) L.push({ p: r.p, t: r5(i * st), d: r5(Math.min(0.25, st)), v: r.v?.[mod(i - r.rot, r.n)] ?? (r.p === 36 || r.p === 38 ? 108 : 86) }); }
+  if (w.fill) L = fill(L, len, bar, w.seed); if (w.stab && len > 2) L = stab(L, 'drums', len);
   return [{ role: 'drums', at: 0, len, notes: feel(L, w, w.seed, len) }];
 }
 
@@ -148,55 +140,74 @@ export function yaku(f: number[]): string {
   const h = (L: number[]) => L.every((x) => f.includes(x)); if (h([4, 5, 6])) return 'シゴロ';
   if ([1, 2, 3, 4, 5, 6].some((x) => f.filter((y) => y === x).length >= 3)) return 'ゾロ目'; return h([1, 2, 3]) ? 'ヒフミ' : '';
 }
-export interface ChordSet { d: Dice; mood: number; odd: number; rich: number; clen: number; style: number; bass: boolean; up: boolean; pedal: boolean; stop: boolean }
-export const CSTYLE: [string, string, string][] = [['白玉', 'X---------------', '0---------------'], ['刻み', 'X-x-X-x-X-x-X-x-', '0-0-0-0-0-0-0-0-'], ['裏打ち', '..X...X...X...X.', '0---0---0---0---'], ['アルペジオ', '0-1-2-3-2-1-2-1-', '0-------5-------']];
+export interface ChordSet { d: Dice; mood: number; odd: number; rich: number; clen: number; style: number; bst: number; bass: boolean; up: boolean; pedal: boolean; stop: boolean; stab: boolean }
+export const CSTYLE: [string, string, string][] = [['白玉', 'X---------------', '0---------------'], ['刻み', 'X-x-X-x-X-x-X-x-', '0-0-0-0-0-0-0-0-'], ['裏打ち', '..X...X...X...X.', '0---0---0---0---'], ['アルペジオ', '0-1-2-3-2-1-2-1-', '0-------5-------'], ...STYLES.map((s) => [s.n, s.c, s.b] as [string, string, string])];
 export const chordList = (c: ChordSet, k: Key): Chord[] => c.d.f.map((f, i) => chordOf(f, k, c.rich, c.d.x[i] < (c.odd / 100) * 0.55));
 export const chordSteps = (c: ChordSet, k: Key, bar: number): Step[] => { const w = bar * [0.5, 1, 2][c.clen]; return chordList(c, k).map((x, i) => ({ c: x, at: i * w, len: w })); };
 export function chordParts(c: ChordSet, k: Key, bar: number): Part[] {
-  let P = chordSteps(c, k, bar), len = P.reduce((m, x) => m + x.len, 0); const [, a, b] = CSTYLE[c.style], ped = c.pedal ? k.root : -1;
+  let P = chordSteps(c, k, bar), len = P.reduce((m, x) => m + x.len, 0); const a = CSTYLE[c.style][1], b = CSTYLE[c.bst < 0 ? c.style : c.bst][2], ped = c.pedal ? k.root : -1;
   // 転調：同じ進行を、全音上でもう 1 回
   const one = len; if (c.up) { P = [...P, ...P.map((x) => ({ ...x, c: shift(x.c, 2), at: x.at + one }))]; len *= 2; }
   let ch = comp(P, a, len, bar), bs = c.bass ? bassLine(P, b, len, bar, 0, 0, ped).map((n) => (c.up && ped >= 0 && n.t >= one ? { ...n, p: n.p + 2 } : n)) : [];
   // ブレイク：最後の 1 拍を休みにする
   if (c.stop) { const cut = (L: Note[]) => L.filter((n) => n.t < len - 1 - 1e-6).map((n) => ({ ...n, d: r5(Math.min(n.d, len - 1 - n.t)) })); ch = cut(ch); bs = cut(bs); }
+  if (c.stab && len > 2) { ch = stab(ch, 'chord', len); if (bs.length) bs = stab(bs, 'bass', len); }
   const f: Feel = { swing: 50, hum: 10, acc: 0 }; return [{ role: 'chord', at: 0, len, notes: feel(ch, f, c.d.seed, len) }, ...(c.bass ? [{ role: 'bass' as Role, at: 0, len, notes: feel(bs, f, c.d.seed + 1, len) }] : [])];
 }
 
-/* ---------- さいころ：メロディー ---------- */
-export interface MelSet { d: Dice; dens: number; reg: number; rep: number }
-export const SHAPE = ['同じ高さ', '上がる', '下がる', '山なり', '谷なり', '跳ねる'];
-const CURVE: ((u: number, i: number) => number)[] = [() => 0, (u) => -4 + 9 * u, (u) => 5 - 9 * u, (u) => -3 + 9 * Math.sin(Math.PI * u), (u) => 4 - 8 * Math.sin(Math.PI * u), (u, i) => (i % 2 ? 6 : -3) + 2 * u];
-export function melody(m: MelSet, P: Step[], k: Key, bar: number): Note[] {
-  const out: Note[] = [], n8 = Math.max(2, Math.round(bar * 2)), N = m.d.f.length; let prev = m.reg;
-  for (let b = 0; b < N; b++) {
-    // 繰り返しが多いほど、1・3 小節目と 2・4 小節目のリズムがそろう
-    const g = rng(m.d.seed, 40 + (rng(m.d.seed, 90 + b)() * 100 < m.rep ? b % 2 : b)), last = b === N - 1, T: number[] = [0];
-    for (let i = 1; i < n8 * 2; i++) { const s = i % 2 ? 0.16 : i % 4 === 0 ? 1.15 : 0.75, x = g(); if ((!last || i < n8 * 1.5) && x < s * (0.15 + (m.dens / 100) * 0.95)) T.push(i * 0.25); }
-    if (g() < 0.2 && T.length > 2) T.shift();
-    T.forEach((t, i) => {
-      const at = b * bar + t, end = i + 1 < T.length ? T[i + 1] : bar, s = stepAt(P, at), strong = mod(t, 1) < 1e-6 || i === T.length - 1, A = strong ? pcs(s.c) : safe(s.c, k), want = m.reg + CURVE[m.d.f[b] - 1](t / bar, i); let p = -1, bs = 1e9;
-      for (let q = m.reg - 12; q <= m.reg + 13; q++) if (A.includes(q % 12)) { const c = Math.abs(q - want) + Math.max(0, Math.abs(q - prev) - 7) * 0.8 + (q === prev && m.d.f[b] !== 1 ? 1.2 : 0); if (c < bs) { bs = c; p = q; } }
-      const next = P.find((x) => x.at > at + 1e-6)?.at ?? Infinity, d = Math.min(end - t, 2, pcs(stepAt(P, Math.min(at + end - t, N * bar - 0.01)).c).includes(p % 12) ? Infinity : next - at);
-      prev = p; out.push({ p, t: r5(at), d: r5(Math.max(0.1, d * (d > 0.3 ? 0.94 : 0.85))), v: strong ? 100 : 86 });
+/* ---------- スロット：メロディー ---------- */
+/** リールの絵柄 = 1 小節の動き。r：16 分ごとの弾き始め（x）と伸ばし（-）・d：弾き始めごとの、スケールの何段目か */
+export interface Motif { n: string; g: 0 | 1 | 2; r: string; d: number[] }
+export const MFAM = ['なめらか', '跳ねる', '静か'];
+export const MOTIFS: Motif[] = [
+  { n: '上がる', g: 0, r: 'x-x-x---x-x-x---', d: [0, 1, 2, 1, 2, 4] },
+  { n: '下がる', g: 0, r: 'x---x-x-x---x---', d: [5, 4, 3, 2, 0] },
+  { n: '山', g: 0, r: 'x-x-x-x-x-x-x---', d: [0, 1, 2, 4, 3, 2, 1] },
+  { n: '谷', g: 0, r: 'x---x-x-x---x-x-', d: [4, 2, 1, 0, 1, 3] },
+  { n: 'ゆれる', g: 0, r: 'x---x---x-x-x---', d: [2, 3, 2, 1, 2] },
+  { n: '先取り', g: 1, r: 'x--x--x---x-x---', d: [0, 1, 2, 4, 2] },
+  { n: 'スキップ', g: 1, r: 'x--xx--xx--xx---', d: [0, 1, 2, 1, 2, 3, 4] },
+  { n: '跳ぶ', g: 1, r: 'x-x-x---x-x-x---', d: [0, 4, 2, 1, 5, 3] },
+  { n: '連打', g: 1, r: 'x-xxx-x-x-xxx---', d: [0, 0, 0, 0, 2, 1, 1, 1, 0] },
+  { n: '伸ばす', g: 2, r: 'x-----------x---', d: [2, 1] },
+  { n: 'ため', g: 2, r: '....x---x-x-x---', d: [2, 3, 2, 0] },
+  { n: '問いかけ', g: 2, r: 'x---x---x-------', d: [0, 2, 4] },
+  { n: '答え', g: 2, r: 'x-x-x-------....', d: [3, 2, 0] },
+];
+/** sc：メロディーのスケール（空なら曲と同じ）・end 最後の小節で落ち着かせる */
+export interface Slot { r: number[]; lock: boolean[]; fam: number; dens: number; reg: number; rep: number; swing: number; bars: number; end: boolean; sc: string; notes: number[]; seed: number }
+export const slotKey = (s: Slot, k: Key): Key => (s.sc ? withScale(k, s.sc, s.notes) : k);
+/** 繰り返しが多いほど、前のリールと同じ絵柄が出やすい */
+export function spinSlot(s: Slot, seed: number): Slot {
+  const W = MOTIFS.map((x) => (s.fam < 0 || x.g === s.fam ? 1 : 0)), r = [...s.r];
+  for (let i = 0; i < r.length; i++) { if (s.lock[i]) continue; const q = rng(seed, i), a = q(), b = q(), c = q(), j = i > 1 && b < 0.6 ? i - 2 : Math.floor(c * i); r[i] = i && a < s.rep / 100 && W[r[j]] ? r[j] : pick(W, q()); }
+  return { ...s, seed, r };
+}
+/** 絵柄の並びを、出てきた順の番号にする（A A B A なら 0 0 1 0） */
+export const formOf = (r: number[]): number[] => { const u = [...new Set(r)]; return r.map((x) => u.indexOf(x)); };
+export function slotHit(s: Slot): { n: string; t: string } | null { const f = formOf(s.r), m = Math.max(...f.map((x) => f.filter((y) => y === x).length)); return m < 2 ? null : { n: f.map((x) => 'ABCD'[x]).join(''), t: `同じ動きが ${m} 回` }; }
+export function slotParts(s: Slot, P: Step[], k: Key, bar: number): Part[] {
+  const q = slotKey(s, k), S = scale(q), n = Math.max(1, Math.round(bar * 4)), len = s.bars * bar, out: Note[] = [], lad: number[] = [];
+  for (let p = Math.max(0, s.reg - 28); p <= Math.min(127, s.reg + 28); p++) if (S.includes(p % 12)) lad.push(p);
+  const near = (want: number, A: number[], no = -1): number => { let b = want, bs = 1e9; for (const p of lad) if (A.includes(p % 12)) { const c = Math.abs(p - want) + (p === no ? 2.5 : 0); if (c < bs) { bs = c; b = p; } } return b; };
+  for (let b = 0; b < s.bars; b++) {
+    const m = MOTIFS[s.r[b % s.r.length]]; let E: { i: number; d: number; g: number }[] = [], c = 0;
+    for (let i = 0; i < n; i++) { if (i % 16 === 0) c = 0; if (m.r[i % 16] !== 'x') continue; const e = { i, d: hold(m.r, i, n) * 4, g: m.d[c++] }, l = E[E.length - 1]; if (l && ((i % 2 && s.dens < 35) || (i % 4 && s.dens < 15))) l.d = i + e.d - l.i; else E.push(e); }
+    for (const lim of [65, 85]) if (s.dens >= lim) E = E.flatMap((e) => (e.d >= 4 ? [{ ...e, d: e.d / 2 }, { i: e.i + e.d / 2, d: e.d / 2, g: e.g + 1 }] : [e]));
+    // 終わりの小節：前半だけ動いて、コードの根音に近い音で伸ばす
+    const h = Math.ceil(n / 8) * 4, end = s.end && b === s.bars - 1 && h < n; if (end) E = [...E.filter((e) => e.i < h).map((e) => ({ ...e, d: Math.min(e.d, h - e.i) })), { i: h, d: n - h, g: 0 }];
+    let prev = -1, pg = -99;
+    E.forEach((e, x) => {
+      const at = b * bar + e.i * 0.25, st = stepAt(P, at), T = tones(st.c, q), beat = Math.abs(e.i % 4) < 1e-6, fin = end && x === E.length - 1, base = lad.indexOf(near(s.reg - 3, T.strong));
+      const want = lad[clamp(base + e.g, 0, lad.length - 1)], root = [st.c.root].filter((p) => S.includes(p)), p = fin ? near(s.reg - 2, root.length ? root : T.strong) : near(want, beat || e.d >= 4 ? T.strong : T.weak, e.g !== pg ? prev : -1);
+      const nx = P.find((y) => y.at > at + 1e-6 && !tones(y.c, q).weak.includes(p % 12))?.at ?? Infinity, d = Math.min(e.d * 0.25, nx - at);
+      prev = p; pg = e.g; out.push({ p, t: r5(at), d: r5(Math.max(0.1, d * (d > 0.3 ? 0.94 : 0.85))), v: beat ? 100 : e.i % 2 ? 78 : 88 });
     });
   }
-  return feel(out, { swing: 50, hum: 12, acc: 10 }, m.d.seed, N * bar);
+  return [{ role: 'mel', at: 0, len, notes: feel(out, { swing: s.swing, hum: 12, acc: 10 }, s.seed, len) }];
 }
 
-/* ---------- さいころ：リズム ---------- */
-export const BEAT: [string, string, string[]][] = [
-  ['キック', 'k', ['X.......X.......', 'X...X...X...X...', 'X.....x.X.....x.', 'X..x..x...x.....', 'X.....x...x..x..', 'X..xX..x..x.X...']],
-  ['スネア', 's', ['........X.......', '....X.......X...', '....X.......X..x', '....X..x.x..X...', '...X..X...X..X..', '....X..x....X.xx']],
-  ['ハイハット', 'h', ['x...x...x...x...', 'x.x.x.x.x.x.x.x.', '..X...X...X...X.', 'xxxxxxxxxxxxxxxx', 'x..x..x.x..x..x.', 'x.xxx.x.x.xxx.xx']],
-];
-export interface BeatSet { d: Dice; bars: number; swing: number; hum: number; acc: number }
-export function beatParts(s: BeatSet, bar: number): Part[] {
-  const len = s.bars * bar, P: Record<string, string> = {}; BEAT.forEach(([, k, L], i) => { P[k] = L[s.d.f[i] - 1]; });
-  let n = drums(P, len, bar, 100); if (s.d.f[3] > 1) n = fill(n, len, bar, s.d.f[3] - 2);
-  return [{ role: 'drums', at: 0, len, notes: feel(n, s, s.d.seed, len) }];
-}
-
-/* ---------- さいころ：音色 ---------- */
+/* ---------- 丁半：音色の案 ---------- */
 const INS: Record<'drums' | 'bass' | 'chord' | 'mel', string[]> = { drums: Array(6).fill('drums'), bass: ['bass', 'sbass', 'bass', 'sbass', 'organ', 'guitar'], chord: ['piano', 'epiano', 'pad', 'organ', 'strings', 'guitar'], mel: ['lead', 'flute', 'bell', 'mallet', 'brass', 'guitar'] };
 export const ENV: [string, number, number][] = [['そのまま', 0, 0], ['短い', 0.002, 0.05], ['少し短い', 0.004, 0.15], ['やわらかい', 0.06, 0.5], ['長い', 0.02, 1.4], ['ゆっくり', 0.4, 1.8]];
 type FX1 = [string, string, Record<string, number>];
@@ -206,14 +217,14 @@ export function soundOf(f: number[], role: Role, inst: Inst): { inst: Inst; fx: 
   const k = INS[role][f[0] - 1], [, a, r] = ENV[f[1] - 1], n: Inst = { k }; if (inst.oct) n.oct = inst.oct; if (a && role !== 'drums') { n.a = a; n.r = r; }
   const mk = ([, q, p]: FX1): Fx[] => { if (!q) return []; const x = newFx(q); x.p = { ...x.p, ...p }; x.by = 'dice'; return [x]; }; return { inst: n, fx: [...mk(TINT[f[3] - 1]), ...mk(SPACE[f[2] - 1])] };
 }
-/** 前にさいころで足したエフェクトだけを入れ替える。自分で足したものは残す */
+/** 前に案として足したエフェクトだけを入れ替える。自分で足したものは残す */
 export function putSound(t: Track, f: number[]): void { const s = soundOf(f, roleOf(t), t.inst); t.inst = s.inst; t.fx = [...t.fx.filter((x) => x.by !== 'dice'), ...s.fx]; }
 
-/* ---------- さいころ：少し変える ---------- */
+/* ---------- ピアノロール：少し変える ---------- */
 export const NUDGE = ['高さ', 'リズム', '強さ', '数'];
 /** 目が大きいほど、多くの音を変える（1 は変えない） */
 export function nudge(c: Clip, d: Dice, amt: number, k: Key, drum: boolean): Note[] {
-  const [a, b, v, n] = d.f.map((f) => ((f - 1) / 5) * (amt / 100)), S = safe(chordOf(1, k), k), out: Note[] = [];
+  const [a, b, v, n] = d.f.map((f) => ((f - 1) / 5) * (amt / 100)), S = scale(k), out: Note[] = [];
   c.notes.forEach((x, i) => {
     const r = rng(d.seed, i), q = [r(), r(), r(), r(), r(), r(), r(), r()], y = { ...x };
     if (!drum && q[0] < a) { let p = x.p, s = q[1] < 0.5 ? -1 : 1, left = 1 + Math.floor(q[2] * 2); while (left && p > 12 && p < 115) { p += s; if (S.includes(p % 12)) left--; } y.p = p; }
@@ -232,7 +243,7 @@ export interface Card { r: number; s: number }
 export const SUIT: [string, Role[]][] = [['ドラム・ベース', ['drums', 'bass']], ['全部の楽器', ['drums', 'bass', 'chord', 'mel']], ['コード・メロディー', ['chord', 'mel']], ['コードだけ', ['chord']]];
 export const RANK = (r: number): string => (r > 10 ? 'JQKA'[r - 11] : String(r));
 export const FORMS: [string, string[], number[]][] = [['歌もの', ['イントロ', 'A メロ', 'B メロ', 'サビ', 'アウトロ'], [1, 2, 1, 2, 1]], ['BGM', ['イントロ', 'テーマ', '展開', 'テーマ', 'エンディング'], [1, 2, 2, 2, 1]], ['短い', ['導入', '本編', '展開', '山場', '締め'], [1, 1, 1, 1, 1]]];
-export interface Poker { c: Card[]; lock: boolean[]; form: number; bars: number; depth: number; old: boolean; seed: number; pure: boolean }
+export interface Poker { c: Card[]; lock: boolean[]; form: number; bars: number; depth: number; seed: number; pure: boolean }
 export function deal(p: Poker, seed: number): Poker {
   const r = rng(seed, 3), keep = p.c.filter((_, i) => p.lock[i]).map((c) => c.s * 13 + c.r - 2), deck = Array.from({ length: 52 }, (_, i) => i).filter((x) => !keep.includes(x)); for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
   return { ...p, seed, pure: !p.lock.some(Boolean), c: p.c.map((c, i) => { if (p.lock[i]) return c; const x = deck.pop() as number; return { s: Math.floor(x / 13), r: (x % 13) + 2 }; }) };
@@ -253,33 +264,25 @@ export function split(form: number, bars: number): number[] {
   return o.map((v) => v * u);
 }
 export interface Sec { name: string; at: number; len: number }
-export function pokerParts(p: Poker, s: Song, P: (len: number, at: number) => Step[], slot: Slot, mel: MelSet): { parts: Part[]; secs: Sec[] } {
-  const bar = barLen(s.sig), parts: Part[] = [], secs: Sec[] = []; let at = 0;
+/** 素材にするクリップ。トラックごとに、始まりの順 */
+export interface Src { tr: string; role: Role; clips: { len: number; off: number; notes: Note[] }[] }
+/** 複製した同じクリップは 1 つにする */
+const uniq = <T,>(L: T[]): T[] => [...new Map(L.map((x) => [JSON.stringify(x), x])).values()];
+export const gather = (s: Song): Src[] => s.tracks.map((t) => ({ tr: t.id, role: roleOf(t), clips: uniq(t.clips.filter((c) => c.notes.some((n) => n.t >= c.off - 1e-6 && n.t < c.off + c.len - 1e-6)).map((c) => ({ len: c.len, off: c.off, notes: c.notes.map((n) => ({ ...n })) }))) })).filter((x) => x.clips.length);
+/** 今あるクリップを並べる。miss：区間ごとの、素材がない役割。数字が違う区間は、同じトラックの別のクリップを使う */
+export function pokerParts(p: Poker, A: Src[], bar: number): { parts: Part[]; secs: Sec[]; miss: Role[][] } {
+  const parts: Part[] = [], secs: Sec[] = [], miss: Role[][] = [], R = [...new Set(p.c.map((c) => c.r))]; let at = 0;
   split(p.form, p.bars).forEach((bars, i) => {
-    const c = p.c[i], e = energy(c, p.depth), len = bars * bar, v = 0.62 + 0.48 * e, st = P(len, at); secs.push({ name: FORMS[p.form][1][i], at, len });
-    for (const role of SUIT[c.s][1]) {
-      let L: Note[] | null = p.old ? looped(s, role, len) : null;
-      // 数字が同じなら、乱数の番号も同じ：同じ演奏になる
-      if (!L) {
-        const sd = p.seed + c.r * 101;
-        if (role === 'drums') { L = drums(STYLES[slot.r[0]].d, len, bar, e * 100); L = fill(L, len, bar, sd); }
-        else if (role === 'bass') L = bassLine(st, STYLES[slot.r[1]].b, len, bar, Math.max(0, e - 0.5) * 1.4, sd);
-        else if (role === 'chord') L = comp(st, e < 0.35 ? 'X---------------' : STYLES[slot.r[2]].c, len, bar);
-        else { const D = rollPlain({ ...newDice(Math.min(4, bars)) }, sd); L = []; const one = melody({ ...mel, d: D, dens: 20 + e * 60, reg: mel.reg + (e > 0.75 ? 4 : 0) }, st, s.key, bar), w = D.f.length * bar; for (let o = 0; o < len - 1e-6; o += w) { const Q = st.map((x) => ({ ...x, at: x.at - o })); L.push(...(o ? melody({ ...mel, d: D, dens: 20 + e * 60, reg: mel.reg + (e > 0.75 ? 4 : 0) }, Q, s.key, bar) : one).map((n) => ({ ...n, t: r5(n.t + o) })).filter((n) => n.t < len)); } }
-        L = feel(L, { swing: slot.swing, hum: 12, acc: 20 }, sd + role.length, len);
-      }
-      if (role === 'drums' && e > 0.6) L = [...L, { p: 49, t: 0, d: 0.5, v: 104 }];
-      parts.push({ role, at, len, notes: sortNotes(L.map((n) => ({ ...n, d: r5(Math.min(n.d, len - n.t)), v: Math.round(clamp(n.v * v, 1, 127)) }))) });
-    }
+    const c = p.c[i], len = bars * bar, v = 0.62 + 0.48 * energy(c, p.depth), W = SUIT[c.s][1]; secs.push({ name: FORMS[p.form][1][i], at, len }); miss.push(W.filter((r) => !A.some((x) => x.role === r)));
+    for (const x of A) if (W.includes(x.role)) { const notes = looped(x.clips[R.indexOf(c.r) % x.clips.length], len).map((n) => ({ ...n, v: Math.round(clamp(n.v * v, 1, 127)) })); if (notes.length) parts.push({ role: x.role, tr: x.tr, at, len, notes }); }
     at += len;
   });
-  return { parts, secs };
+  return { parts, secs, miss };
 }
-/** 役割のトラックの最初のクリップを、len 拍まで繰り返す */
-function looped(s: Song, role: Role, len: number): Note[] | null {
-  const c = roleTrack(s, role)?.clips.find((x) => x.notes.length); if (!c) return null; const out: Note[] = [];
-  for (let o = 0; o < len - 1e-6; o += c.len) for (const n of c.notes) { const a = n.t - c.off; if (a < 0 || a >= c.len || o + a >= len) continue; out.push({ p: n.p, t: r5(o + a), d: r5(Math.min(n.d, c.len - a, len - o - a)), v: n.v }); }
-  return out;
+/** クリップを len 拍まで繰り返す */
+function looped(c: Src['clips'][number], len: number): Note[] {
+  const out: Note[] = []; for (let o = 0; o < len - 1e-6; o += c.len) for (const n of c.notes) { const a = n.t - c.off; if (a < -1e-6 || a >= c.len - 1e-6 || o + a >= len - 1e-6) continue; out.push({ ...n, t: r5(Math.max(0, o + a)), d: r5(Math.min(n.d, c.len - a, len - o - a)) }); }
+  return sortNotes(out);
 }
 
 /* ---------- 曲に入れる ---------- */
@@ -287,10 +290,12 @@ function looped(s: Song, role: Role, len: number): Note[] | null {
 export function roleOf(t: Track): Role { return isDrum(t.inst) ? 'drums' : /bass/.test(t.inst.k) || /ベース/.test(t.name) ? 'bass' : /メロ|リード/.test(t.name) || (!/コード/.test(t.name) && /lead|flute|bell|mallet|brass/.test(t.inst.k)) ? 'mel' : 'chord'; }
 export const roleTrack = (s: Song, r: Role, id = ''): Track | undefined => s.tracks.find((t) => t.id === id) || s.tracks.find((t) => roleOf(t) === r);
 /** s を書き換えて、at 拍から parts を置く。重なる所は置き換える。足りないトラックは作る */
-export function apply(s: Song, at: number, parts: Part[], to: Partial<Record<Role, string>> = {}, secs: Sec[] = []): { clips: string[]; tracks: string[] } {
+export function apply(s: Song, at: number, parts: Part[], to: Partial<Record<Role, string>> = {}, secs: Sec[] = [], clear: string[] = []): { clips: string[]; tracks: string[] } {
   const clips: string[] = [], tracks: string[] = [];
+  // 構成を並べ直すときは、鳴らさない区間に前のクリップが残らないように、範囲を空ける
+  if (secs.length) for (const t of s.tracks) if (clear.includes(t.id)) carve(t, [{ id: '', at, len: secs.reduce((m, x) => Math.max(m, x.at + x.len), 0), off: 0, notes: [] }]);
   for (const p of parts) {
-    let t = roleTrack(s, p.role, to[p.role]); if (!t) { t = newTrack({ drums: 'drums', bass: 'bass', chord: 'piano', mel: 'lead' }[p.role], ROLE[p.role], s.tracks.length % COLORS.length); s.tracks.push(t); }
+    let t = p.tr ? s.tracks.find((x) => x.id === p.tr) : roleTrack(s, p.role, to[p.role]); if (!t) { t = newTrack({ drums: 'drums', bass: 'bass', chord: 'piano', mel: 'lead' }[p.role], ROLE[p.role], s.tracks.length % COLORS.length); s.tracks.push(t); }
     const c: Clip = { id: uid(), at: r5(at + p.at), len: r5(p.len), off: 0, notes: p.notes.map((n) => ({ ...n })) }; t.clips.push(c); carve(t, [c]); clips.push(c.id); if (!tracks.includes(t.id)) tracks.push(t.id);
   }
   if (secs.length) {

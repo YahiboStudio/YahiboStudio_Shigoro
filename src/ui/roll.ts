@@ -1,5 +1,5 @@
 // ピアノロール：鍵盤・目盛り・ノート・強さ。ドラムは音の名前の行だけを出す
-import { $, ACT, drag, esc, fitCanvas, ib, isDbl, mix, put, touchPan } from './dom';
+import { $, ACT, drag, esc, fitCanvas, ib, isDbl, mix, put, toast, touchPan } from './dom';
 import { S, commit, draw, edit, findClip, paint, snapshot, touch } from './state';
 import { C } from './look';
 import { ic } from './icons';
@@ -8,7 +8,9 @@ import { TOOLS, isLuck, luckHead, slim } from './luckui';
 import * as PL from './player';
 import { COLORS, clamp, r5, type Clip, type Note, type Track } from '../core/model';
 import { clipEnd, quantize, sortNotes } from '../core/edit';
-import { GRIDS, barLen, gridLen, inKey, isBlack, noteName, snap, snapDown, unit } from '../core/time';
+import { GRIDS, barLen, gridLen, isBlack, noteName, snap, snapDown, unit } from '../core/time';
+import { inKey, stepKey, toKey } from '../core/scale';
+import { drawNudge, nudgeOn } from './nudge';
 import { INSTS, drumOf, isDrum } from '../core/synth';
 
 const KW = 64, RUL = 20, VH = 58, DR = Object.keys(INSTS.drums.drum || {}).map(Number).sort((a, b) => a - b);
@@ -24,11 +26,14 @@ const sn = (b: number, e: { altKey: boolean }, f = snap): number => (S.snap && !
 const nx = (c: Clip, n: Note): number => c.at + n.t - c.off;
 
 export function drawRoll(): void {
-  const o = cur(), sel = S.notes.size;
-  put($('#lowbar'), `<div class="tabs" role="tablist">${[['roll', 'ピアノロール'], ['fx', 'エフェクト'], ['mix', 'ミキサー'], ...TOOLS].map(([v, t, i]) => `<button data-a="low" data-v="${v}" data-k="low:${v}" class="${S.low === v ? 'on' : ''}" role="tab" aria-selected="${S.low === v}">${i ? ic(i, 15) : ''}${t}</button>`).join('')}</div>` + (S.low === 'fx' ? fxHead() : isLuck() ? (slim() ? '' : luckHead()) : S.low !== 'roll' || !o ? '' :
-    `<b class="cn">${esc(o.tr.name)}</b><span class="sp"></span>${ib('sel', '選択', 'tool', 'sel', { on: S.tool === 'sel' })}${ib('pen', '鉛筆', 'tool', 'pen', { on: S.tool === 'pen' })}<span class="sp"></span>${ib('magnet', 'グリッドにそろえる', 'snap', '', { on: S.snap })}<select id="grid" title="グリッド" aria-label="グリッド">${GRIDS.map((g) => `<option value="${g[0]}"${g[0] === S.grid ? ' selected' : ''}>${g[1]}</option>`).join('')}</select>${ib('quant', 'クオンタイズ', 'quant')}<span class="sp"></span>${ib('dup', '複製', 'ntDup', '', { off: !sel })}${ib('trash', '削除', 'ntDel', '', { off: !sel })}<div class="g"></div>${ib('zout', '縮小', 'rzout')}${ib('zin', '拡大', 'rzin')}${ib('fit', '全体を表示', 'rfit')}`));
+  const o = cur(), sel = S.notes.size, two = $('#low').clientWidth < 1320;
+  // 道具がタブと並ばない幅では、2 段目に出す
+  const tools = S.low !== 'roll' || !o ? '' :
+    `<b class="cn">${esc(o.tr.name)}</b><span class="sp"></span>${ib('sel', '選択', 'tool', 'sel', { on: S.tool === 'sel' })}${ib('pen', '鉛筆', 'tool', 'pen', { on: S.tool === 'pen' })}<span class="sp"></span>${ib('magnet', 'グリッドにそろえる', 'snap', '', { on: S.snap })}<select id="grid" title="グリッド" aria-label="グリッド">${GRIDS.map((g) => `<option value="${g[0]}"${g[0] === S.grid ? ' selected' : ''}>${g[1]}</option>`).join('')}</select>${ib('quant', 'クオンタイズ', 'quant')}${isDrum(o.tr.inst) ? '' : ib('scale', 'スケールの音だけを入力', 'inScale', '', { on: S.inScale }) + ib('toscale', 'スケールに合わせる', 'toScale')}${ib('dice', '少し変える', 'nudge', '', { on: nudgeOn() })}<span class="sp"></span>${ib('dup', '複製', 'ntDup', '', { off: !sel })}${ib('trash', '削除', 'ntDel', '', { off: !sel })}<div class="g"></div>${ib('zout', '縮小', 'rzout')}${ib('zin', '拡大', 'rzin')}${ib('fit', '全体を表示', 'rfit')}`;
+  put($('#lowbar'), `<div class="tabs" role="tablist">${[['roll', 'ピアノロール'], ['fx', 'エフェクト'], ['mix', 'ミキサー'], ...TOOLS].map(([v, t, i, job]) => `<button data-a="low" data-v="${v}" data-k="low:${v}" class="${S.low === v ? 'on' : ''}" role="tab" aria-selected="${S.low === v}">${i ? ic(i, 15) : ''}${job ? `<span class="tj">${t}<small>${job}</small></span>` : t}</button>`).join('')}</div>` + (S.low === 'fx' ? fxHead() : isLuck() ? (slim() ? '' : luckHead()) : two ? '' : tools));
+  const rb = $('#rbar'); rb.hidden = !two || !tools; put(rb, two ? tools : '');
   $('#roll').hidden = S.low !== 'roll'; $('#mixer').hidden = S.low !== 'mix';
-  if (S.low === 'roll') paintRoll();
+  drawNudge(); if (S.low === 'roll') paintRoll();
 }
 function fit(o: { tr: Track; c: Clip }): void {
   const r = S.roll; r.ppb = clamp((W - KW - 12) / o.c.len, 4, 400); r.x = o.c.at;
@@ -94,6 +99,8 @@ function hit(c: Clip, x: number, y: number, dr: boolean): { n: Note; edge: boole
   for (let i = c.notes.length - 1; i >= 0; i--) { const n = c.notes[i]; if (n.p !== p) continue; const a = X(nx(c, n)), w = dr ? Math.max(8, S.roll.rh * 0.7) : Math.max(5, n.d * S.roll.ppb); if (x >= a - 1 && x <= a + w) return { n, edge: !dr && x > a + w - Math.min(8, w / 3) }; }
   return null;
 }
+/** スケールの音だけを入力するとき、近いスケールの音にする */
+const fitP = (p: number, dr: boolean): number => (S.inScale && !dr ? toKey(p, S.song.key) : p);
 const say = (tr: Track, p: number, v = 100): void => { if (!PL.playing()) PL.preview(tr.id, p, v); };
 
 export function initRoll(): void {
@@ -115,7 +122,7 @@ export function initRoll(): void {
       draw(); if (!S.notes.has(h.n)) return; say(tr, h.n.p, h.n.v); vel = h.n.v; move(e, cv, tr, c, h.n, h.edge, add, was); return;
     }
     if (S.tool === 'pen' || dbl || e.pointerType === 'touch') {
-      const before = snapshot(), b = clamp(sn(B(x), e, snapDown), c.at, clipEnd(c) - 0.05), n: Note = { p: rows[rowAt(y)], t: r5(b - c.at + c.off), d: r5(Math.min(g0(), clipEnd(c) - b)), v: vel };
+      const before = snapshot(), b = clamp(sn(B(x), e, snapDown), c.at, clipEnd(c) - 0.05), n: Note = { p: fitP(rows[rowAt(y)], dr), t: r5(b - c.at + c.off), d: r5(Math.min(g0(), clipEnd(c) - b)), v: vel };
       if (B(x) < c.at || B(x) >= clipEnd(c)) return;
       c.notes.push(n); sortNotes(c.notes); S.notes = new Set([n]); commit(before); say(tr, n.p, n.v); if (!dr) move(e, cv, tr, c, n, true, false, true); return;
     }
@@ -139,7 +146,7 @@ function move(e: PointerEvent, cv: HTMLCanvasElement, tr: Track, c: Clip, n0: No
     if (edge) { const z = sn(at + o0.t + o0.d + dx, v), d = z - (at + o0.t + o0.d); for (const { n, o } of L) n.d = r5(Math.max(S.snap && !v.altKey ? Math.min(g0(), o.d) : 0.03, o.d + d)); touch(); return; }
     if (dupKey && !e.shiftKey && !dup) { dup = true; L.forEach(({ o }) => c.notes.push({ ...o })); }
     const lo = Math.min(...L.map((q) => q.o.t)), d = Math.max(-lo, sn(at + o0.t + dx, v) - at - o0.t), di = clamp(rowAt(v.offsetY) - i0, -Math.min(...L.map((q) => q.i)), rows.length - 1 - Math.max(...L.map((q) => q.i)));
-    for (const q of L) { q.n.t = r5(q.o.t + d); q.n.p = rows[q.i + di]; }
+    for (const q of L) { q.n.t = r5(q.o.t + d); q.n.p = di ? fitP(rows[q.i + di], isDrum(tr.inst)) : q.o.p; }
     if (n0.p !== lp) { lp = n0.p; say(tr, lp, n0.v); } touch();
   }, up(m) { sortNotes(c.notes); if (!m && was && !dupKey && !edge) S.notes = new Set([n0]); } });
 }
@@ -161,13 +168,19 @@ export const noteOps = {
   all: () => { const o = cur(); if (o) { S.notes = new Set(o.c.notes); draw(); } },
   move: (dt: number, dp: number) => need((_c, L, tr) => {
     const k = Math.max(dt * g0(), -Math.min(...L.map((n) => n.t))); L.forEach((n) => { n.t = r5(n.t + k); });
-    if (dp && !L.some((n) => n.p + dp < 0 || n.p + dp > 127)) { if (isDrum(tr.inst)) { const I = L.map((n) => rows.indexOf(n.p) - Math.sign(dp)); if (I.every((i) => i >= 0 && i < rows.length)) L.forEach((n, i) => { n.p = rows[I[i]]; }); } else L.forEach((n) => { n.p += dp; }); say(tr, L[0].p, L[0].v); }
+    if (dp && !L.some((n) => n.p + dp < 0 || n.p + dp > 127)) { if (isDrum(tr.inst)) { const I = L.map((n) => rows.indexOf(n.p) - Math.sign(dp)); if (I.every((i) => i >= 0 && i < rows.length)) L.forEach((n, i) => { n.p = rows[I[i]]; }); } else if (S.inScale) L.forEach((n) => { n.p = Math.abs(dp) === 12 ? n.p + dp : stepKey(n.p, dp, S.song.key); }); else L.forEach((n) => { n.p += dp; }); say(tr, L[0].p, L[0].v); }
   }),
 };
 /** 後ろのクリップにぶつからない範囲で、クリップを小節の区切りまで伸ばす */
 function growTo(c: Clip, len: number): void { const o = findClip(c.id); if (!o) return; const g = barLen(S.song.sig), next = o.tr.clips.filter((k) => k.at >= clipEnd(c) - 1e-6 && k !== c).reduce((m, k) => Math.min(m, k.at), Infinity); c.len = r5(Math.max(c.len, Math.min(next - c.at, Math.ceil(len / g - 1e-6) * g))); }
 Object.assign(ACT, {
   low: (v: string) => { S.low = v as typeof S.low; draw(); }, tool: (v: string) => { S.tool = v as 'sel' | 'pen'; draw(); }, snap: () => { S.snap = !S.snap; draw(); },
+  inScale: () => { S.inScale = !S.inScale; draw(); },
+  toScale: () => { const o = cur(); if (!o || isDrum(o.tr.inst)) return; let k = 0; edit(() => {
+    for (const n of S.notes.size ? S.notes : o.c.notes) { const p = toKey(n.p, S.song.key); if (p !== n.p) { n.p = p; k++; } }
+    // 同じ位置・同じ高さに重なったノートは 1 つにする
+    if (k) { const N = o.c.notes; o.c.notes = N.filter((n, i) => !N.some((m, j) => j < i && m.p === n.p && Math.abs(m.t - n.t) < 0.02)); for (const n of S.notes) if (!o.c.notes.includes(n)) S.notes.delete(n); }
+  }); toast(k ? `${k} 個のノートをスケールに合わせました` : 'すべてスケールの音です'); },
   quant: () => { const o = cur(); if (o) edit(() => { quantize(S.notes.size ? [...S.notes] : o.c.notes, g0()); sortNotes(o.c.notes); }); },
   ntDel: noteOps.del, ntDup: noteOps.dup, rzin: () => rzoom(1.4), rzout: () => rzoom(1 / 1.4), rfit: () => { const o = cur(); if (o) { fit(o); paintRoll(); } },
 });

@@ -16,6 +16,9 @@ import { curPic, drawPic, initPic, isVideo, movePic, openVideo, paintCuts, picBa
 import { initLink } from './link';
 import * as PL from './player';
 import { DESK } from './host';
+import { scaleId, scaleName, withScale } from '../core/scale';
+import { pickNotes, scaleOpts } from './scaleui';
+import { nudgeBar } from './nudge';
 import { COLORS, MAX_DB, MIN_DB, SIGS, clamp, uid } from '../core/model';
 import { NOTES, beatIn, posText } from '../core/time';
 import { INSTS, instOf, isDrum, type Inst } from '../core/synth';
@@ -26,7 +29,7 @@ const dbText = (d: number): string => (d <= MIN_DB ? '−∞ dB' : `${d > 0 ? '+
 const sec = (s: number): string => (s < 1 ? Math.round(s * 1000) + ' ms' : s.toFixed(2) + ' 秒');
 const lp = (x: number, a: number, b: number): number => Math.log(clamp(x, a, b) / a) / Math.log(b / a), lv = (p: number, a: number, b: number): number => +(a * Math.pow(b / a, p)).toPrecision(3);
 setBars((id): Bar | null => {
-  const [k, i, q] = id.split(':'); if (k === 'fx') return fxBar(i, q); if (k === 'lk') return luckBar(i); if (k === 'pic') return picBar(i);
+  const [k, i, q] = id.split(':'); if (k === 'fx') return fxBar(i, q); if (k === 'lk') return luckBar(i); if (k === 'nu') return nudgeBar(); if (k === 'pic') return picBar(i);
   if (id === 'vol:master') { return { name: '全体の音量', pos: () => vPos(S.song.master.vol), set: (p) => { S.song.master.vol = vDb(p); }, def: vPos(0), step: 0.012, text: () => dbText(S.song.master.vol) }; }
   const t = track(i); if (!t) return null; const T = () => track(i) || t;
   const I = instOf(t.inst), at = I.a || 0.002, rl = I.r || 0.1;
@@ -53,7 +56,7 @@ setDraw(() => {
     <div class="ph"><span>音源</span></div><div class="bd"><div class="src">${ic(instIcon(t.inst.k), 16)}<span>${instName(t.inst.k)}</span></div>${isDrum(t.inst) ? '' : bar('oct:' + t.id) + bar('atk:' + t.id) + bar('rel:' + t.id)}</div>${fxList()}
     <div class="ph"><span>トラック</span></div><div class="bd"><div class="cols">${COLORS.map((c, k) => `<button style="background:${c}" class="${k === t.color ? 'on' : ''}" data-a="color" data-v="${k}" data-k="color:${k}" aria-label="色 ${k + 1}" title="色 ${k + 1}" aria-pressed="${k === t.color}"></button>`).join('')}</div><div class="rowb" style="margin-top:8px">${ib('up', '上へ', 'trUp', '', { off: i < 1 })}${ib('down', '下へ', 'trDown', '', { off: i > s.tracks.length - 2 })}${ib('dup', 'トラックを複製', 'trDup')}${ib('trash', 'トラックを削除', 'trDel')}</div></div>${clip}`);
   const sg = s.sig.join('/'), sigs = SIGS.map((x) => x.join('/')); if (!sigs.includes(sg)) sigs.push(sg);
-  put($('#meta'), `<label class="cell"><small>テンポ</small><input id="bpm" class="big" type="number" min="20" max="400" step="0.01" value="${s.bpm}"></label><label class="cell"><small>拍子</small><select id="sig" class="big">${sigs.map((x) => `<option${x === sg ? ' selected' : ''}>${x}</option>`).join('')}</select></label><label class="cell"><small>キー</small><select id="key" class="big">${[0, 1].map((m) => NOTES.map((x, r) => `<option value="${r}|${m}"${r === s.key.root && !!m === s.key.minor ? ' selected' : ''}>${x} ${m ? 'マイナー' : 'メジャー'}</option>`).join('')).join('')}</select></label>`);
+  put($('#meta'), `<label class="cell"><small>テンポ</small><input id="bpm" class="big" type="number" min="20" max="400" step="0.01" value="${s.bpm}"></label><label class="cell"><small>拍子</small><select id="sig" class="big">${sigs.map((x) => `<option${x === sg ? ' selected' : ''}>${x}</option>`).join('')}</select></label><label class="cell"><small>キー</small><select id="key" class="big">${NOTES.map((x, r) => `<option value="${r}"${r === s.key.root ? ' selected' : ''}>${x}</option>`).join('')}</select></label><div class="cell sc"><small>スケール</small><span><select id="scale" class="big" aria-label="スケール" title="${esc(scaleName(s.key))}">${scaleOpts(scaleId(s.key))}</select>${scaleId(s.key) === 'custom' ? ib('pen', 'スケールの音を選択', 'scNotes', '', { s: 14, cls: 's' }) : ''}</span></div>`);
   put($('#trans'), `${ib('start', '先頭へ', 'start', '', { s: 20 })}<button class="play" data-a="play" data-k="play" title="${PL.playing() ? '停止' : '再生'}" aria-label="${PL.playing() ? '停止' : '再生'}">${ic(PL.playing() ? 'stop' : 'play', 26)}</button>${ib('loop', 'ループ', 'loop', '', { on: s.loop.on, s: 20 })}${ib('met', 'メトロノーム', 'metro', '', { on: S.metro, s: 20 })}`);
   document.body.dataset.side = S.side; $('#low').style.height = S.lowH + 'px';
   drawPic(); drawTimeline(); drawRoll(); drawFx(); drawMixer(); drawLuck(); PL.syncGains(); footer();
@@ -85,9 +88,10 @@ function frame(ts: number): void {
 
 /* ---------- 操作 ---------- */
 const toggle = (): void => { if (PL.listening() >= 0) { quiet(); draw(); return; } if (PL.playing()) PL.stop(); else PL.play().then(draw, (e) => toast('再生できませんでした：' + errText(e), true)); };
+const scNotes = async (): Promise<void> => { const n = await pickNotes(S.song.key); if (n) edit(() => { S.song.key = withScale(S.song.key, 'custom', n); }); draw(); const el = $<HTMLSelectElement>('#scale'); el.value = scaleId(S.song.key); };
 const side = (k: 'left' | 'right') => () => { S.side = S.side === k ? '' : k; draw(); };
 Object.assign(ACT, {
-  undo, redo, play: toggle, sideL: side('left'), sideR: side('right'), sideX: () => { S.side = ''; draw(); },
+  undo, redo, play: toggle, scNotes: () => void scNotes(), sideL: side('left'), sideR: side('right'), sideX: () => { S.side = ''; draw(); },
   start: () => { PL.seek(0); S.view.x = 0; paint(); footer(); },
   loop: () => edit(() => { S.song.loop = { ...S.song.loop, on: !S.song.loop.on }; }),
   metro: () => { S.metro = !S.metro; draw(); },
@@ -112,7 +116,8 @@ document.addEventListener('change', (e) => {
   if (el.id === 'trname') edit(() => { const t = track(); if (t) t.name = v.trim() || t.name; });
   else if (el.id === 'bpm') { const n = parseFloat(v); edit(() => { if (isFinite(n)) S.song.bpm = clamp(Math.round(n * 100) / 100, 20, 400); }); el.value = String(S.song.bpm); }
   else if (el.id === 'sig') edit(() => { S.song.sig = v.split('/').map(Number) as [number, number]; });
-  else if (el.id === 'key') edit(() => { const [r, m] = v.split('|').map(Number); S.song.key = { ...S.song.key, root: r, minor: !!m }; });
+  else if (el.id === 'key') edit(() => { S.song.key = { ...S.song.key, root: +v }; });
+  else if (el.id === 'scale') { if (v === 'custom') void scNotes(); else edit(() => { S.song.key = withScale(S.song.key, v); }); }
   else if (el.id === 'grid') { S.grid = v; draw(); }
   if (el.tagName === 'SELECT' && !el.closest('dialog')) el.blur();
 });
@@ -150,7 +155,7 @@ document.addEventListener('drop', async (e) => { e.preventDefault(); const f = e
 applyLook(); watchLook(draw); PL.setOnStop(draw); PL.setOnFail((e) => toast('エフェクトを使えません：' + errText(e), true)); initBars(); initTimeline(); initRoll(); initFx(); initLuck(); initPic();
 setOnView(() => { paintCuts(); if (S.fxv === 'auto') paintFx(); }); $('#fxcv').addEventListener('wheel', (e) => { if (S.fxv === 'auto') wheel(e); }, { passive: false });
 new ResizeObserver(() => paint()).observe($('#lanebox')); new ResizeObserver(() => paintRoll()).observe($('#roll')); new ResizeObserver(() => paintFx()).observe($('#fxg')); new ResizeObserver(sizeLuck).observe($('#lkm'));
-S.lowH = Math.min(S.lowH, Math.round(innerHeight * 0.38)); S.tr = S.song.tracks[0].id;
+S.lowH = Math.min(S.lowH, Math.round(innerHeight * 0.42)); S.tr = S.song.tracks[0].id;
 document.addEventListener('visibilitychange', () => { if (document.hidden) void flush(); }); addEventListener('pagehide', () => void flush());
 if (matchMedia('(pointer: coarse)').matches) S.roll.rh = 20;
 draw(); requestAnimationFrame(frame);
