@@ -3,8 +3,8 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { songInWav } from '../core/wav';
 
 export const DESK = '__TAURI_INTERNALS__' in window;
-/** 開いているファイル。desk は場所、web はハンドル */
-export type Ref = { path: string } | { handle: FileSystemFileHandle } | null;
+/** 開いているファイル。path はデスクトップ版の場所、handle はブラウザで選んだファイル、id はこのブラウザの中の曲 */
+export type Ref = { path: string } | { handle: FileSystemFileHandle } | { id: string } | null;
 type Pick = { showSaveFilePicker?: (o: object) => Promise<FileSystemFileHandle>; showOpenFilePicker?: (o: object) => Promise<FileSystemFileHandle[]> };
 const W = window as unknown as Pick;
 const TYPES: Record<string, object> = {
@@ -29,7 +29,7 @@ export async function pickOut(name: string, ext: 'shigoro' | 'wav'): Promise<Out
   return { ref: null, name, async write(d) { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([d as Uint8Array<ArrayBuffer>])); a.href = u; a.download = name + '.' + ext; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); } };
 }
 /** 今のファイルに上書きする */
-export const writeRef = (r: NonNullable<Ref>, d: Uint8Array): Promise<void> => ('path' in r ? writePath(r.path, d) : writeHandle(r.handle, d));
+export const writeRef = (r: NonNullable<Ref>, d: Uint8Array): Promise<void> => ('path' in r ? writePath(r.path, d) : 'id' in r ? libPut(r.id, null, d) : writeHandle(r.handle, d));
 export interface In { ref: Ref; name: string; text: string }
 /** 選んだファイルから曲を読む。Shigoro で送った WAV なら、中の曲を新しい曲として開く */
 export async function readFile(f: File, handle?: FileSystemFileHandle): Promise<In> {
@@ -45,6 +45,29 @@ export async function pickOpen(): Promise<In | null> {
 }
 const input = (accept: string): Promise<File | null> => new Promise((ok) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => ok(i.files?.[0] || null); i.addEventListener('cancel', () => ok(null)); i.click(); });
 export async function readPath(path: string): Promise<In> { return { ref: /\.wav$/i.test(path) ? null : { path }, name: baseName(path), text: await invoke<string>('read_song', { path }) }; }
+
+/* ---------- このブラウザの中の曲（ブラウザ版の保存先） ---------- */
+export interface LibSong { id: string; name: string; at: number; size: number; text: string }
+let lib: Promise<IDBDatabase> | null = null;
+function libTx<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  lib ||= new Promise((ok, ng) => { const r = indexedDB.open('shigoro-songs', 1); r.onupgradeneeded = () => r.result.createObjectStore('s', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => { lib = null; ng(r.error); }; });
+  return lib.then((d) => new Promise((ok, ng) => { const t = d.transaction('s', mode), q = f(t.objectStore('s')); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => ng(t.error || new Error('このブラウザに保存できません')); }));
+}
+export const libList = async (): Promise<LibSong[]> => (await libTx<LibSong[]>('readonly', (s) => s.getAll())).sort((a, b) => b.at - a.at);
+export const libGet = (id: string): Promise<LibSong | undefined> => libTx('readonly', (s) => s.get(id));
+export const libDel = async (id: string): Promise<void> => { await libTx('readwrite', (s) => s.delete(id)); };
+/** 保存する。name が null なら、今の名前のまま */
+export async function libPut(id: string, name: string | null, d: Uint8Array): Promise<void> {
+  const old = name === null ? await libGet(id) : null, text = new TextDecoder().decode(d);
+  await libTx('readwrite', (s) => s.put({ id, name: name ?? old?.name ?? '無題の曲', at: Date.now(), size: d.length, text } satisfies LibSong));
+}
+
+/* ---------- パソコンのフォルダー（デスクトップ版。src-tauri/src/browse.rs） ---------- */
+export interface DirItem { name: string; path: string; dir: boolean; size: number; mt: number | null }
+export interface DirList { dir: string; parent: string | null; exists: boolean; items: DirItem[] }
+export const dirList = (dir: string, wav: boolean): Promise<DirList> => invoke('dir_list', { dir, wav });
+export const dirPlaces = (): Promise<{ id: string; name: string; path: string }[]> => invoke('dir_places');
+export const dirMake = (dir: string, name: string): Promise<string> => invoke('dir_make', { dir, name });
 
 /* ---------- 映像・Matsuko Editor（link.ts・pic.ts から） ---------- */
 export const pickVideo = (): Promise<File | string | null> => (DESK ? invoke<string | null>('pick_video') : input('video/*'));

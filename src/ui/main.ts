@@ -1,4 +1,5 @@
 // 起動と、画面全体の組み立て
+import '../shell/shell.css';
 import './styles.css';
 import { $, ACT, bar, dialog, errText, esc, escDrag, ib, initBars, put, setBars, syncBar, toast, type Bar } from './dom';
 import { S, canRedo, canUndo, commit, draw, edit, paint, redo, selClips, setDraw, snapshot, track, undo } from './state';
@@ -14,6 +15,8 @@ import { applyLook, watchLook } from './look';
 import { drawMixer, meter, moveMeters } from './mixer';
 import { flush, openDrop, openPath, restore, save } from './files';
 import './exporter';
+import './newsong';
+import { initMenu } from './menu';
 import { curPic, drawPic, initPic, isVideo, movePic, openVideo, paintCuts, picBar } from './pic';
 import { initLink } from './link';
 import * as PL from './player';
@@ -51,7 +54,8 @@ setBars((id): Bar | null => {
 /* ---------- 組み立て ---------- */
 setDraw(() => {
   const s = S.song, t = track();
-  put($('#tools'), `${ib('file', '新規', 'new')}${ib('folder', '開く', 'open')}${ib('save', '保存', 'save')}${ib('undo', '元に戻す', 'undo', '', { off: !canUndo() })}${ib('undo', 'やり直す', 'redo', '', { off: !canRedo(), cls: 'fx' })}${curPic() ? '' : ib('film', '映像を開く', 'picOpen')}${midiButton()}<button class="nm" data-a="rename" data-k="rename" title="曲名を変更">${esc(s.name)}</button><span class="dy" title="${S.dirty ? '保存していない変更があります' : ''}">${S.dirty ? '変更あり' : ''}</span>`);
+  put($('#tools'), `${ib('undo', '元に戻す', 'undo', '', { off: !canUndo() })}${ib('undo', 'やり直す', 'redo', '', { off: !canRedo(), cls: 'fx' })}${midiButton()}`);
+  put($('#song'), `<button class="nm" data-a="rename" data-k="rename" title="曲名を変更">${S.dirty ? '（未保存）' : '（保存済み）'}${esc(s.name)}</button>`);
   document.title = `${S.dirty ? '● ' : ''}${s.name} - Shigoro`;
   put($('#left'), GROUPS.map(([n, L]) => `<div class="ph"><span>${n}</span></div><div class="bd"><div class="tiles">${L.map(([k, i]) => `<button class="tile ${t && t.inst.k === k ? 'on' : ''}" aria-pressed="${!!t && t.inst.k === k}" data-a="inst" data-v="${k}" data-k="inst:${k}">${ic(i, 17)}<span>${kindName(k)}</span></button>`).join('')}</div></div>`).join(''));
   const i = t ? s.tracks.indexOf(t) : -1, n = selClips().length;
@@ -156,7 +160,7 @@ $('#split').addEventListener('pointerdown', (e) => {
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) await (isVideo(f) ? openVideo(f) : isAudio(f) && !(await songInWav(f)) ? loadSample(f, S.low === 'inst' ? undefined : '') : openDrop(f)); });
 
-applyLook(); watchLook(draw); PL.setOnStop(() => { recStop(); draw(); }); PL.setOnFail((e) => toast('エフェクトを使えません：' + errText(e), true)); initBars(); initTimeline(); initRoll(); initInst(); initFx(); initLuck(); initPic(); initMidi(() => paintRoll());
+applyLook(); watchLook(draw); initMenu(); PL.setOnStop(() => { recStop(); draw(); }); PL.setOnFail((e) => toast('エフェクトを使えません：' + errText(e), true)); initBars(); initTimeline(); initRoll(); initInst(); initFx(); initLuck(); initPic(); initMidi(() => paintRoll());
 setOnView(() => { paintCuts(); if (S.fxv === 'auto') paintFx(); }); $('#fxcv').addEventListener('wheel', (e) => { if (S.fxv === 'auto') wheel(e); }, { passive: false });
 new ResizeObserver(() => paint()).observe($('#lanebox')); new ResizeObserver(() => paintRoll()).observe($('#roll')); new ResizeObserver(() => paintFx()).observe($('#fxg')); new ResizeObserver(sizeLuck).observe($('#lkm'));
 S.lowH = Math.min(S.lowH, Math.round(innerHeight * 0.42)); S.tr = S.song.tracks[0].id;

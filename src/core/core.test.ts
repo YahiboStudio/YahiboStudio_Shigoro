@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { TPLS, fromTpl } from './templates';
 import { newSong, newTrack, parseSong, writeSong, type Clip, type Song } from './model';
 import { carve, quantize, roomAt, songEnd, splitClip, trimLeft } from './edit';
 import { events, mixdown, mixLen, NoteCache, peakOf, trackGain } from './mixdown';
@@ -74,5 +75,15 @@ describe('音', () => {
     const at = (i: number) => (w[44 + i * 6] | (w[45 + i * 6] << 8) | (w[46 + i * 6] << 24 >> 8));
     expect([at(0), at(1), at(2), at(3)]).toEqual([0, 8388607, -8388607, 8388607]);
     expect(new DataView(writeWav(L, L, 48000, 32).buffer).getFloat32(44 + 24, true)).toBe(2); expect(new DataView(writeWav(L, L, 48000, 16).buffer).getInt16(44, true)).toBe(0);
+  });
+});
+
+describe('新しい曲のテンプレート', () => {
+  it('どのテンプレートも、保存して読み直せる', () => {
+    for (const t of TPLS) {
+      const s = fromTpl(t.id, { name: '試し', bpm: 90, sig: [3, 4], root: 2, scale: 'min' }, (k) => ({ k }));
+      const r = parseSong(writeSong(s));
+      expect([r.name, r.bpm, r.sig, r.key.root, r.key.minor, r.tracks.length]).toEqual(['試し', 90, [3, 4], 2, true, t.tr.length]);
+    }
   });
 });

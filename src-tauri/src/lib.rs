@@ -1,4 +1,5 @@
 //! Shigoro のデスクトップ版。画面と音はブラウザ版と同じもの（dist）を使い、ここではファイルだけを受け持つ
+mod browse;
 mod files;
 mod link;
 
@@ -133,6 +134,9 @@ pub fn run() {
             read_song,
             write_file,
             opened_file,
+            browse::dir_list,
+            browse::dir_places,
+            browse::dir_make,
             link::link_has,
             link::link_send,
             link::link_take,
