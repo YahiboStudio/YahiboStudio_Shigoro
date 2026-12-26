@@ -14,6 +14,7 @@ import { drawNudge, nudgeOn } from './nudge';
 import { PADK, isDrum, rowName } from '../core/inst';
 import { roleOf } from '../core/luck';
 import { insHead } from './instui';
+import { down } from './live';
 
 const KW = 64, RUL = 20, VH = 58, DR = PADK;
 let W = 0, H = 0, rows: number[] = [], shown = '', box: { x0: number; y0: number; x1: number; y1: number } | null = null, board: Note[] = [], keyOn = -1, vel = 100;
@@ -80,7 +81,7 @@ export function paintRoll(): void {
   // 鍵盤・ドラムの名前
   g.save(); g.beginPath(); g.rect(0, RUL, KW, bot - RUL); g.clip();
   rows.forEach((p, i) => {
-    const y = RUL + i * r.rh - r.top; if (y > bot || y + r.rh < RUL) return; const on = keyOn === p;
+    const y = RUL + i * r.rh - r.top; if (y > bot || y + r.rh < RUL) return; const on = keyOn === p || (down.has(p) && tr.id === S.tr);
     if (dr) { g.fillStyle = on ? col : C.bg2; g.fillRect(0, y, KW - 1, r.rh - 1); g.fillStyle = on ? '#141414' : C.tx2; g.fillText(rowName(tr.inst, p) || noteName(p), 4, y + r.rh / 2, KW - 8); return; }
     const b = isBlack(p); g.fillStyle = on ? col : b ? C.keyb : C.key; g.fillRect(0, y, KW - 1, r.rh - (b ? 0 : 1)); if (b) { g.fillStyle = C.key; g.fillRect(KW * 0.62, y, KW * 0.38 - 1, r.rh); g.fillStyle = '#a8a8a8'; g.fillRect(KW * 0.62, y + r.rh / 2, KW * 0.38 - 1, 1); }
     if (p % 12 === 0) { g.fillStyle = '#4c4c4c'; g.fillText(noteName(p), KW - 23, y + r.rh / 2); }

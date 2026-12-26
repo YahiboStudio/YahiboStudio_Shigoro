@@ -67,6 +67,8 @@ const ICO: Record<string, string> = {
   glit: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 6h8v4h10M3 14h5v4h13M15 6h6M3 10h3"/></g>',
   pads: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4z"/></g><path d="M13 13h8v8h-8z"/>',
   wave: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 10v4M7 6v12M11 3v18M15 8v8M19 5v14"/></g>',
+  midi: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 9h18v11H3zM8 14v6M12 14v6M16 14v6M12 3v6"/></g><path d="M6.500 9h3v6h-3zM10.500 9h3v6h-3zM14.500 9h3v6h-3z"/>',
+  rec: '<circle cx="12" cy="12" r="6"/>',
   scale: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 20h4v-4h4v-4h4V8h5V4"/></g>',
   toscale: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 6h18M3 12h18M3 18h18"/></g><path d="M5 4h5v4H5zM10 10h5v4h-5zM15 16h5v4h-5z"/>',
   wheel: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.500"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/></g>',

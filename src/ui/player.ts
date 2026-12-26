@@ -22,6 +22,13 @@ const chains = new Map<string, Chain>(), voices = new Map<string, Voice>();
 let on = false, an = { c: 0, b: 0 }, pos = 0, rev = -1, sig = '', first: Ev[] = [], again: Ev[] = [], valid = new Set<string>(), timer = 0;
 
 export const playing = (): boolean => on;
+let endless = false;
+/** 録音の間は、曲の終わりで止めない */
+export const setEndless = (v: boolean): void => { endless = v; };
+/** 弾いた音を出す所 */
+export function port(id: string): { x: AudioContext; to: AudioNode } { const x = init(); if (rev !== S.rev && !on) gains(); return { x, to: chain(id).in }; }
+/** 時刻 ts（performance.now と同じ基準）に聞こえていた位置（拍）。始まる少し前に弾いた音は始まりにそろえ、それより前は null */
+export function beatAt(ts: number): number | null { if (!on || !ctx) return null; const c = ctx.currentTime - (ctx.outputLatency || 0) - Math.max(0, performance.now() - ts) / 1000; return c < an.c - 0.25 ? null : posAt(c).b; }
 const looped = (): boolean => S.song.loop.on && an.b < S.song.loop.b - 1e-6;
 
 function init(): AudioContext {
@@ -158,7 +165,7 @@ function tick(): void {
   const now = ctx.currentTime, ahead = document.hidden ? 1.6 : 0.2;
   if (rev !== S.rev) refresh();
   const p = posAt(now), q = posAt(now + ahead); pos = p.b;
-  if (!looped() && now > an.c && an.b < songEnd(S.song) && p.b > songEnd(S.song) + barLen(S.song.sig)) { stop(); return; }
+  if (!looped() && !endless && now > an.c && an.b < songEnd(S.song) && p.b > songEnd(S.song) + barLen(S.song.sig)) { stop(); return; }
   automate(now, now + ahead);
   const t0 = performance.now();
   for (let k = p.pass; k <= q.pass; k++) for (const e of k ? again : first) {
@@ -185,12 +192,14 @@ function tick(): void {
 }
 /** 始める位置のすぐ後の音を先に作っておく（1 つ目の音が遅れないように） */
 function warm(): void { const a = toSec(pos, S.song.bpm), t0 = performance.now(); for (const e of events(S.song)) { if (e.t > a + 0.4 || performance.now() - t0 > 300) break; if (e.t + e.d > a) cache.get(e); } }
-export async function play(): Promise<void> {
+/** count：始める前に数える小節 */
+export async function play(count = 0): Promise<void> {
   if (on) return; silence();
   const x = init(); if (x.state !== 'running') await x.resume();
   if (!loaded && anyFx()) { if (ready) await ready.catch(() => {}); else await loadFx().catch((e) => onFail(e)); }
   if (on) return;
-  warm(); on = true; an = { c: x.currentTime + 0.06, b: pos }; rev = -1; sig = ''; refresh(); transport(); tick(); timer = window.setInterval(tick, 25);
+  warm(); on = true; an = { c: x.currentTime + 0.06, b: pos }; const u = toSec(unit(S.song.sig), S.song.bpm), k = count * S.song.sig[0]; for (let i = 0; i < k; i++) start(click[i % S.song.sig[0] ? 1 : 0], an.c + i * u, 0, metro, 'c|' + i, ''); an.c += k * u;
+  rev = -1; sig = ''; refresh(); transport(); tick(); timer = window.setInterval(tick, 25);
 }
 export function stop(): void { if (!on) return; pos = position(); on = false; clearInterval(timer); killAll(); transport(); GR.clear(); onStop(); }
 let onStop = (): void => {};

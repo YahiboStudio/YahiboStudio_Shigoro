@@ -20,6 +20,7 @@ import * as PL from './player';
 import { DESK } from './host';
 import { scaleId, scaleName, withScale } from '../core/scale';
 import { pickNotes, scaleOpts } from './scaleui';
+import { initMidi, midiButton, recButton, recStop, midiReady } from './midi';
 import { nudgeBar } from './nudge';
 import { COLORS, MAX_DB, MIN_DB, SIGS, clamp, uid } from '../core/model';
 import { NOTES, beatIn, posText } from '../core/time';
@@ -50,7 +51,7 @@ setBars((id): Bar | null => {
 /* ---------- 組み立て ---------- */
 setDraw(() => {
   const s = S.song, t = track();
-  put($('#tools'), `${ib('file', '新規', 'new')}${ib('folder', '開く', 'open')}${ib('save', '保存', 'save')}${ib('undo', '元に戻す', 'undo', '', { off: !canUndo() })}${ib('undo', 'やり直す', 'redo', '', { off: !canRedo(), cls: 'fx' })}${curPic() ? '' : ib('film', '映像を開く', 'picOpen')}<button class="nm" data-a="rename" data-k="rename" title="曲名を変更">${esc(s.name)}</button><span class="dy" title="${S.dirty ? '保存していない変更があります' : ''}">${S.dirty ? '変更あり' : ''}</span>`);
+  put($('#tools'), `${ib('file', '新規', 'new')}${ib('folder', '開く', 'open')}${ib('save', '保存', 'save')}${ib('undo', '元に戻す', 'undo', '', { off: !canUndo() })}${ib('undo', 'やり直す', 'redo', '', { off: !canRedo(), cls: 'fx' })}${curPic() ? '' : ib('film', '映像を開く', 'picOpen')}${midiButton()}<button class="nm" data-a="rename" data-k="rename" title="曲名を変更">${esc(s.name)}</button><span class="dy" title="${S.dirty ? '保存していない変更があります' : ''}">${S.dirty ? '変更あり' : ''}</span>`);
   document.title = `${S.dirty ? '● ' : ''}${s.name} - Shigoro`;
   put($('#left'), GROUPS.map(([n, L]) => `<div class="ph"><span>${n}</span></div><div class="bd"><div class="tiles">${L.map(([k, i]) => `<button class="tile ${t && t.inst.k === k ? 'on' : ''}" aria-pressed="${!!t && t.inst.k === k}" data-a="inst" data-v="${k}" data-k="inst:${k}">${ic(i, 17)}<span>${kindName(k)}</span></button>`).join('')}</div></div>`).join(''));
   const i = t ? s.tracks.indexOf(t) : -1, n = selClips().length;
@@ -60,7 +61,7 @@ setDraw(() => {
     <div class="ph"><span>トラック</span></div><div class="bd"><div class="cols">${COLORS.map((c, k) => `<button style="background:${c}" class="${k === t.color ? 'on' : ''}" data-a="color" data-v="${k}" data-k="color:${k}" aria-label="色 ${k + 1}" title="色 ${k + 1}" aria-pressed="${k === t.color}"></button>`).join('')}</div><div class="rowb" style="margin-top:8px">${ib('up', '上へ', 'trUp', '', { off: i < 1 })}${ib('down', '下へ', 'trDown', '', { off: i > s.tracks.length - 2 })}${ib('dup', 'トラックを複製', 'trDup')}${ib('trash', 'トラックを削除', 'trDel')}</div></div>${clip}`);
   const sg = s.sig.join('/'), sigs = SIGS.map((x) => x.join('/')); if (!sigs.includes(sg)) sigs.push(sg);
   put($('#meta'), `<label class="cell"><small>テンポ</small><input id="bpm" class="big" type="number" min="20" max="400" step="0.01" value="${s.bpm}"></label><label class="cell"><small>拍子</small><select id="sig" class="big">${sigs.map((x) => `<option${x === sg ? ' selected' : ''}>${x}</option>`).join('')}</select></label><label class="cell"><small>キー</small><select id="key" class="big">${NOTES.map((x, r) => `<option value="${r}"${r === s.key.root ? ' selected' : ''}>${x}</option>`).join('')}</select></label><div class="cell sc"><small>スケール</small><span><select id="scale" class="big" aria-label="スケール" title="${esc(scaleName(s.key))}">${scaleOpts(scaleId(s.key))}</select>${scaleId(s.key) === 'custom' ? ib('pen', 'スケールの音を選択', 'scNotes', '', { s: 14, cls: 's' }) : ''}</span></div>`);
-  put($('#trans'), `${ib('start', '先頭へ', 'start', '', { s: 20 })}<button class="play" data-a="play" data-k="play" title="${PL.playing() ? '停止' : '再生'}" aria-label="${PL.playing() ? '停止' : '再生'}">${ic(PL.playing() ? 'stop' : 'play', 26)}</button>${ib('loop', 'ループ', 'loop', '', { on: s.loop.on, s: 20 })}${ib('met', 'メトロノーム', 'metro', '', { on: S.metro, s: 20 })}`);
+  put($('#trans'), `${ib('start', '先頭へ', 'start', '', { s: 20 })}<button class="play" data-a="play" data-k="play" title="${PL.playing() ? '停止' : '再生'}" aria-label="${PL.playing() ? '停止' : '再生'}">${ic(PL.playing() ? 'stop' : 'play', 26)}</button>${recButton()}${ib('loop', 'ループ', 'loop', '', { on: s.loop.on, s: 20 })}${ib('met', 'メトロノーム', 'metro', '', { on: S.metro, s: 20 })}`);
   document.body.dataset.side = S.side; $('#low').style.height = S.lowH + 'px';
   drawPic(); drawTimeline(); drawRoll(); drawInst(); drawFx(); drawMixer(); drawLuck(); PL.syncGains(); footer();
 }, () => { paintTimeline(); movePic(); paintRoll(); paintInst(); paintFx(); paintLuck(); PL.syncGains(); });
@@ -137,7 +138,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === ' ') { if (!e.repeat) toggle(); }
   else if (e.key === 'Home') ACT.start('', el); else if (e.key === 'Escape') { if (!escDrag()) { if (S.side) S.side = ''; S.clips.clear(); S.notes.clear(); draw(); } }
   else if (e.key === 'Delete' || e.key === 'Backspace') op.del();
-  else if (k === 'l') ACT.loop('', el); else if (k === 'm') ACT.metro('', el); else if (k === 'r' && isLuck()) { if (!e.repeat) rollNow(); } else if (k === 'b') { S.tool = S.tool === 'pen' ? 'sel' : 'pen'; draw(); }
+  else if (k === 'l') ACT.loop('', el); else if (k === 'm') ACT.metro('', el); else if (k === 'r' && isLuck()) { if (!e.repeat) rollNow(); } else if (k === 'r' && midiReady()) { if (!e.repeat) ACT.rec('', el); } else if (k === 'b') { S.tool = S.tool === 'pen' ? 'sel' : 'pen'; draw(); }
   else if (/^arrow/.test(k)) { const dx = k === 'arrowright' ? 1 : k === 'arrowleft' ? -1 : 0, dy = k === 'arrowup' ? 1 : k === 'arrowdown' ? -1 : 0; if (op === noteOps) noteOps.move(dx, dy * (e.shiftKey ? 12 : 1)); else if (dx) clipOps.move(dx); else hit = false; }
   else hit = false;
   if (hit) e.preventDefault();
@@ -155,7 +156,7 @@ $('#split').addEventListener('pointerdown', (e) => {
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) await (isVideo(f) ? openVideo(f) : isAudio(f) && !(await songInWav(f)) ? loadSample(f, S.low === 'inst' ? undefined : '') : openDrop(f)); });
 
-applyLook(); watchLook(draw); PL.setOnStop(draw); PL.setOnFail((e) => toast('エフェクトを使えません：' + errText(e), true)); initBars(); initTimeline(); initRoll(); initInst(); initFx(); initLuck(); initPic();
+applyLook(); watchLook(draw); PL.setOnStop(() => { recStop(); draw(); }); PL.setOnFail((e) => toast('エフェクトを使えません：' + errText(e), true)); initBars(); initTimeline(); initRoll(); initInst(); initFx(); initLuck(); initPic(); initMidi(() => paintRoll());
 setOnView(() => { paintCuts(); if (S.fxv === 'auto') paintFx(); }); $('#fxcv').addEventListener('wheel', (e) => { if (S.fxv === 'auto') wheel(e); }, { passive: false });
 new ResizeObserver(() => paint()).observe($('#lanebox')); new ResizeObserver(() => paintRoll()).observe($('#roll')); new ResizeObserver(() => paintFx()).observe($('#fxg')); new ResizeObserver(sizeLuck).observe($('#lkm'));
 S.lowH = Math.min(S.lowH, Math.round(innerHeight * 0.42)); S.tr = S.song.tracks[0].id;

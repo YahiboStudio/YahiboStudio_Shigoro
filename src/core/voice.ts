@@ -4,7 +4,7 @@ import { DPAD, DPADS, DSMP, DSYN, valuesOf } from './instdefs2';
 import { mip, sampleOf, type Sample } from './samples';
 
 type V = Record<string, number>;
-export interface Hit { p: number; v: number; d: number; from?: number; cut?: number }
+export interface Hit { p: number; v: number; d: number; from?: number; cut?: number; /** 頭から何秒ぶんだけ作るか */ lim?: number }
 export type LR = [Float32Array, Float32Array];
 const TWO = Math.PI * 2, SIZE = 2048, B = 16, HN = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768];
 const SIN = Float64Array.from({ length: SIZE + 1 }, (_, i) => Math.sin((TWO * i) / SIZE)), TB = new Map<number, Float64Array>();
@@ -41,7 +41,7 @@ export function tailPad(p: V | undefined, id?: string): number {
 }
 /** 途中で止める音は、最後の 6 ミリ秒でなめらかに消す */
 function fade(o: LR, sr: number, cut?: number): LR { if (cut == null) return o; const n = o[0].length, a = Math.round(cut * sr), m = Math.round(sr * 0.006); for (const c of o) for (let i = Math.max(0, a); i < n; i++) c[i] *= Math.max(0, 1 - (i - a) / m); return o; }
-const size = (sec: number, sr: number, cut?: number): number => Math.max(1, Math.ceil(Math.min(sec, cut == null ? Infinity : cut + 0.006) * sr));
+const size = (sec: number, sr: number, cut?: number, lim = Infinity): number => Math.max(1, Math.ceil(Math.min(sec, cut == null ? Infinity : cut + 0.006, lim) * sr));
 
 /** 1 サンプルぶんを読む（3 次の補間） */
 function rd(x: Float32Array, p: number): number { const i = Math.floor(p), f = p - i, a = x[i - 1] || 0, b = x[i] || 0, c = x[i + 1] || 0, d = x[i + 2] || 0; return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a))); }
@@ -49,7 +49,7 @@ function rd(x: Float32Array, p: number): number { const i = Math.floor(p), f = p
 /** シンセ（id なし）・サンプラー（id あり）の音 */
 export function voice(p0: V | undefined, id: string | undefined, e: Hit, sr: number, hzSync = 0): LR {
   const S = id !== undefined, P = S ? svals(p0) : pvals(p0), smp = S ? sampleOf(id) : null; if (S && !smp) return [new Float32Array(1), new Float32Array(1)];
-  const nat = smp ? natural(smp, P, e.p) : 0, d = smp && P.hd ? nat : e.d, n = size(smp ? tailSmp(id, p0, e.p, e.d) : ampLen(P, d), sr, e.cut), L = new Float32Array(n), R = new Float32Array(n);
+  const nat = smp ? natural(smp, P, e.p) : 0, d = smp && P.hd ? nat : e.d, n = size(smp ? tailSmp(id, p0, e.p, e.d) : ampLen(P, d), sr, e.cut, e.lim), L = new Float32Array(n), R = new Float32Array(n);
   const key = e.p + 12 * P.oc, vel = Math.max(1, Math.min(127, e.v)) / 127, amp = (1 - P.vs / 100 + (P.vs / 100) * Math.pow(vel, 1.5)) * lin(P.vo) * (S ? 0.8 : 1), gl = P.gl / 1000, gd = e.from != null && gl > 0 ? e.from - e.p : 0;
   const a = P.a / 1000, dk = P.d / 1000, su = P.s / 100, rl = P.r / 1000, a2 = P.a2 / 1000, d2 = P.d2 / 1000, s2 = P.s2 / 100, r2 = P.r2 / 1000, hz = P.sy && hzSync ? hzSync : P.hz, lo = P.lo / 1000;
   const open = P.fc >= 19900 && !P.fe && !P.lf && !P.vf && P.ft < 2 && !P.dr, dr = P.dr ? lin(P.dr) : 0, back = dr ? 1 / Math.pow(dr, 0.6) : 1, k = 2 - 1.94 * (P.fr / 100), mode = P.ft < 2 ? 0 : P.ft === 2 ? 1 : 2, inG = P.ft === 3 ? 1 : 1 - 0.35 * (P.fr / 100);

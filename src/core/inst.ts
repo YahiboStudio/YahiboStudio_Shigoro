@@ -25,7 +25,7 @@ export const only = (i: Inst, p: number): Inst => { if (i.k !== 'kit') return i;
 export function renderNote(i: Inst, e: Hit, sr: number): LR {
   if (i.k === 'synth') return voice(i.p, undefined, e, sr, i.p?.hz); if (i.k === 'sampler') return voice(i.p, i.smp || '', e, sr, i.p?.hz);
   if (i.k === 'kit') { const q = padOf(i, e.p); return q ? pad(q.p, q.smp, e, sr) : [new Float32Array(1), new Float32Array(1)]; }
-  const n = Math.max(1, Math.ceil(Y.noteTail(i, e.p, e.d) * sr)), L = new Float32Array(n), R = new Float32Array(n); Y.addNote(i, e.p, e.v, e.d, 0, 0, L, R, n, sr); return [L, R];
+  const n = Math.max(1, Math.ceil(Math.min(Y.noteTail(i, e.p, e.d), e.lim ?? Infinity) * sr)), L = new Float32Array(n), R = new Float32Array(n); Y.addNote(i, e.p, e.v, e.d, 0, 0, L, R, n, sr); return [L, R];
 }
 export const smpsOf = (i: Inst): string[] => [i.smp, ...Object.values(i.pads || {}).map((q) => q.smp)].filter((x): x is string => !!x);
 /** 読んだデータを直す。知らない項目は残す */
