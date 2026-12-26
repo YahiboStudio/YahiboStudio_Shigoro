@@ -83,6 +83,11 @@ export const writeMusic = (name: string, d: Uint8Array): Promise<string> => invo
 export const linkHas = (): Promise<boolean> => invoke('link_has');
 export const linkSend = (item: object): Promise<void> => invoke('link_send', { item });
 export const linkOpen = (): Promise<void> => invoke('link_open');
+/** YahiboStudio のホームを開く。デスクトップ版は YahiboStudio App（入っていなければ、ブラウザでサイト） */
+export async function openHome(): Promise<void> {
+  if (DESK) return invoke('link_home');
+  location.href = /(^|\.)yahibostudio\.(com|pages\.dev)$/.test(location.hostname) ? '/app/' : 'https://yahibostudio.com/app/';
+}
 export const linkTake = (): Promise<unknown[]> => invoke('link_take');
 
 /* ---------- 自動保存（IndexedDB） ---------- */

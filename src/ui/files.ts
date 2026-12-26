@@ -93,6 +93,7 @@ export async function startSong(s: Song): Promise<boolean> { if (!(await sure())
 /** 一覧の曲（このブラウザの中の曲の id か、ファイルの場所）を開く */
 export async function openRecent(id: string): Promise<void> { if (!(await sure())) return; try { await load(await (H.DESK ? H.readPath(id) : readLib(id))); } catch (e) { toast(errText(e), true); } }
 Object.assign(ACT, {
+  home: () => void flush().then(H.openHome).catch((e) => toast(errText(e), true)),
   open: openFile, save: () => void save(), saveAs: () => void save(true),
 });
 /** 前回の曲を開く。読めなければ、消さずに別の名前で残す */

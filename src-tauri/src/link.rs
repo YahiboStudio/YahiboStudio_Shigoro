@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
@@ -101,29 +102,61 @@ pub async fn link_take(app: AppHandle) -> Result<Vec<Value>, String> {
     Ok(take(&dir(&app)?, "to-shigoro"))
 }
 
-/// Matsuko Editor を起動する。動いていれば、その画面が前に出る
-#[tauri::command]
-pub async fn link_open(app: AppHandle) -> Result<(), String> {
-    let exe = editor(&dir(&app)?).ok_or("Matsuko Editor が見つかりません")?;
+/// YahiboStudio App のアプリを起動する（name は --app= の名前）
+fn launch(exe: &Path, name: &str) -> Result<(), String> {
     // macOS は .app を開く
     let mac = exe
         .ancestors()
         .find(|p| p.extension().is_some_and(|e| e == "app"));
     let mut c = match mac {
         Some(a) if cfg!(target_os = "macos") => {
-            let mut c = std::process::Command::new("/usr/bin/open");
+            let mut c = Command::new("/usr/bin/open");
+            // Matsuko Editor のほかは、引数を受け取れるように新しく起動する（起動した側で、そのアプリに切り替わる）
+            if name != "editor" {
+                c.arg("-n");
+            }
             c.arg("-a").arg(a);
+            if name != "editor" {
+                c.args(["--args", &format!("--app={name}")]);
+            }
             c
         }
         _ => {
-            let mut c = std::process::Command::new(&exe);
-            c.arg("--app=editor");
+            let mut c = Command::new(exe);
+            c.arg(format!("--app={name}"));
             c
         }
     };
+    run(&mut c)
+}
+
+fn run(c: &mut Command) -> Result<(), String> {
     let mut child = c.spawn().map_err(|e| message(&e))?;
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// Matsuko Editor を起動する。動いていれば、その画面が前に出る
+#[tauri::command]
+pub async fn link_open(app: AppHandle) -> Result<(), String> {
+    let exe = editor(&dir(&app)?).ok_or("Matsuko Editor が見つかりません")?;
+    launch(&exe, "editor")
+}
+
+/// YahiboStudio のホームを開く。YahiboStudio App が入っていなければ、いつものブラウザでサイトを開く
+#[tauri::command]
+pub async fn link_home(app: AppHandle) -> Result<(), String> {
+    if let Some(exe) = dir(&app).ok().and_then(|d| editor(&d)) {
+        return launch(&exe, "portal");
+    }
+    let (p, a): (&str, &[&str]) = if cfg!(windows) {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else if cfg!(target_os = "macos") {
+        ("/usr/bin/open", &[])
+    } else {
+        ("xdg-open", &[])
+    };
+    run(Command::new(p).args(a).arg("https://yahibostudio.com/app/"))
 }
 
 fn free(d: &Path, name: &str) -> PathBuf {

@@ -141,6 +141,7 @@ pub fn run() {
             link::link_send,
             link::link_take,
             link::link_open,
+            link::link_home,
             link::write_music,
             link::allow_media,
             link::read_media,
