@@ -3,7 +3,9 @@ import './styles.css';
 import { $, ACT, bar, dialog, errText, esc, escDrag, ib, initBars, put, setBars, syncBar, toast, type Bar } from './dom';
 import { S, canRedo, canUndo, commit, draw, edit, paint, redo, selClips, setDraw, snapshot, track, undo } from './state';
 import { ic } from './icons';
-import { GROUPS, instIcon, instName } from './insts';
+import { GROUPS, instIcon, instName, kindName, makeInst } from './insts';
+import { drawInst, initInst, insBar, isAudio, loadSample, paintInst, testKey } from './instui';
+import { songInWav } from '../core/wav';
 import { clipOps, drawTimeline, follow, initTimeline, movePlayhead, paintTimeline, setOnView, wheel } from './timeline';
 import { drawRoll, followRoll, initRoll, moveRollHead, noteOps, paintRoll } from './roll';
 import { animated, delPoint, drawFx, fxBar, fxList, initFx, moveFx, newIds, paintFx } from './fxui';
@@ -21,7 +23,8 @@ import { pickNotes, scaleOpts } from './scaleui';
 import { nudgeBar } from './nudge';
 import { COLORS, MAX_DB, MIN_DB, SIGS, clamp, uid } from '../core/model';
 import { NOTES, beatIn, posText } from '../core/time';
-import { INSTS, instOf, isDrum, type Inst } from '../core/synth';
+import { INSTS, instOf } from '../core/synth';
+import { isDrum, isNew, type Inst } from '../core/inst';
 
 /* ---------- バーの値 ---------- */
 const vPos = (db: number): number => Math.pow((db - MIN_DB) / (MAX_DB - MIN_DB), 1.8), vDb = (p: number): number => (p <= 0 ? MIN_DB : Math.round((MIN_DB + (MAX_DB - MIN_DB) * Math.pow(p, 1 / 1.8)) * 10) / 10);
@@ -29,7 +32,7 @@ const dbText = (d: number): string => (d <= MIN_DB ? '−∞ dB' : `${d > 0 ? '+
 const sec = (s: number): string => (s < 1 ? Math.round(s * 1000) + ' ms' : s.toFixed(2) + ' 秒');
 const lp = (x: number, a: number, b: number): number => Math.log(clamp(x, a, b) / a) / Math.log(b / a), lv = (p: number, a: number, b: number): number => +(a * Math.pow(b / a, p)).toPrecision(3);
 setBars((id): Bar | null => {
-  const [k, i, q] = id.split(':'); if (k === 'fx') return fxBar(i, q); if (k === 'lk') return luckBar(i); if (k === 'nu') return nudgeBar(); if (k === 'pic') return picBar(i);
+  const [k, i, q] = id.split(':'); if (k === 'fx') return fxBar(i, q); if (k === 'ins') return insBar(i, q); if (k === 'lk') return luckBar(i); if (k === 'nu') return nudgeBar(); if (k === 'pic') return picBar(i);
   if (id === 'vol:master') { return { name: '全体の音量', pos: () => vPos(S.song.master.vol), set: (p) => { S.song.master.vol = vDb(p); }, def: vPos(0), step: 0.012, text: () => dbText(S.song.master.vol) }; }
   const t = track(i); if (!t) return null; const T = () => track(i) || t;
   const I = instOf(t.inst), at = I.a || 0.002, rl = I.r || 0.1;
@@ -49,18 +52,18 @@ setDraw(() => {
   const s = S.song, t = track();
   put($('#tools'), `${ib('file', '新規', 'new')}${ib('folder', '開く', 'open')}${ib('save', '保存', 'save')}${ib('undo', '元に戻す', 'undo', '', { off: !canUndo() })}${ib('undo', 'やり直す', 'redo', '', { off: !canRedo(), cls: 'fx' })}${curPic() ? '' : ib('film', '映像を開く', 'picOpen')}<button class="nm" data-a="rename" data-k="rename" title="曲名を変更">${esc(s.name)}</button><span class="dy" title="${S.dirty ? '保存していない変更があります' : ''}">${S.dirty ? '変更あり' : ''}</span>`);
   document.title = `${S.dirty ? '● ' : ''}${s.name} - Shigoro`;
-  put($('#left'), GROUPS.map(([n, L]) => `<div class="ph"><span>${n}</span></div><div class="bd"><div class="tiles">${L.map(([k, i]) => `<button class="tile ${t && t.inst.k === k ? 'on' : ''}" aria-pressed="${!!t && t.inst.k === k}" data-a="inst" data-v="${k}" data-k="inst:${k}">${ic(i, 17)}<span>${instName(k)}</span></button>`).join('')}</div></div>`).join(''));
+  put($('#left'), GROUPS.map(([n, L]) => `<div class="ph"><span>${n}</span></div><div class="bd"><div class="tiles">${L.map(([k, i]) => `<button class="tile ${t && t.inst.k === k ? 'on' : ''}" aria-pressed="${!!t && t.inst.k === k}" data-a="inst" data-v="${k}" data-k="inst:${k}">${ic(i, 17)}<span>${kindName(k)}</span></button>`).join('')}</div></div>`).join(''));
   const i = t ? s.tracks.indexOf(t) : -1, n = selClips().length;
   const clip = `<div class="ph"><span>クリップ</span>${n > 1 ? `<span class="n">${n}</span>` : ''}</div><div class="bd"><div class="rowb">${ib('split', '再生位置で分割', 'clSplit')}${ib('dup', 'クリップを複製', 'clDup', '', { off: !n })}${ib('trash', 'クリップを削除', 'clDel', '', { off: !n })}</div></div>`;
   put($('#right'), S.tr === '@' ? `<div class="rh" style="--c:var(--tx)">${ic('mix', 17)}<b>全体</b></div><div class="bd">${bar('vol:master')}</div>${fxList()}` : !t ? '' : `<div class="rh" style="--c:${COLORS[t.color]}">${ic(instIcon(t.inst.k), 17)}<input id="trname" value="${esc(t.name)}" maxlength="40" aria-label="トラックの名前" title="トラックの名前">${ib('mute', 'ミュート', 'mute', t.id, { on: t.mute, s: 16 })}${ib('solo', 'ソロ', 'solo', t.id, { on: t.solo, s: 16 })}</div><div class="bd">${bar('vol:' + t.id)}${bar('pan:' + t.id)}</div>
-    <div class="ph"><span>音源</span></div><div class="bd"><div class="src">${ic(instIcon(t.inst.k), 16)}<span>${instName(t.inst.k)}</span></div>${isDrum(t.inst) ? '' : bar('oct:' + t.id) + bar('atk:' + t.id) + bar('rel:' + t.id)}</div>${fxList()}
+    <div class="ph"><span>音源</span></div><div class="bd"><div class="src">${ic(instIcon(t.inst.k), 16)}<span>${esc(instName(t.inst))}</span></div>${isNew(t.inst) ? '<div class="rowb"><button class="b" data-a="insOpen" data-k="insOpen">音源を編集</button></div>' : isDrum(t.inst) ? '' : bar('oct:' + t.id) + bar('atk:' + t.id) + bar('rel:' + t.id)}</div>${fxList()}
     <div class="ph"><span>トラック</span></div><div class="bd"><div class="cols">${COLORS.map((c, k) => `<button style="background:${c}" class="${k === t.color ? 'on' : ''}" data-a="color" data-v="${k}" data-k="color:${k}" aria-label="色 ${k + 1}" title="色 ${k + 1}" aria-pressed="${k === t.color}"></button>`).join('')}</div><div class="rowb" style="margin-top:8px">${ib('up', '上へ', 'trUp', '', { off: i < 1 })}${ib('down', '下へ', 'trDown', '', { off: i > s.tracks.length - 2 })}${ib('dup', 'トラックを複製', 'trDup')}${ib('trash', 'トラックを削除', 'trDel')}</div></div>${clip}`);
   const sg = s.sig.join('/'), sigs = SIGS.map((x) => x.join('/')); if (!sigs.includes(sg)) sigs.push(sg);
   put($('#meta'), `<label class="cell"><small>テンポ</small><input id="bpm" class="big" type="number" min="20" max="400" step="0.01" value="${s.bpm}"></label><label class="cell"><small>拍子</small><select id="sig" class="big">${sigs.map((x) => `<option${x === sg ? ' selected' : ''}>${x}</option>`).join('')}</select></label><label class="cell"><small>キー</small><select id="key" class="big">${NOTES.map((x, r) => `<option value="${r}"${r === s.key.root ? ' selected' : ''}>${x}</option>`).join('')}</select></label><div class="cell sc"><small>スケール</small><span><select id="scale" class="big" aria-label="スケール" title="${esc(scaleName(s.key))}">${scaleOpts(scaleId(s.key))}</select>${scaleId(s.key) === 'custom' ? ib('pen', 'スケールの音を選択', 'scNotes', '', { s: 14, cls: 's' }) : ''}</span></div>`);
   put($('#trans'), `${ib('start', '先頭へ', 'start', '', { s: 20 })}<button class="play" data-a="play" data-k="play" title="${PL.playing() ? '停止' : '再生'}" aria-label="${PL.playing() ? '停止' : '再生'}">${ic(PL.playing() ? 'stop' : 'play', 26)}</button>${ib('loop', 'ループ', 'loop', '', { on: s.loop.on, s: 20 })}${ib('met', 'メトロノーム', 'metro', '', { on: S.metro, s: 20 })}`);
   document.body.dataset.side = S.side; $('#low').style.height = S.lowH + 'px';
-  drawPic(); drawTimeline(); drawRoll(); drawFx(); drawMixer(); drawLuck(); PL.syncGains(); footer();
-}, () => { paintTimeline(); movePic(); paintRoll(); paintFx(); paintLuck(); PL.syncGains(); });
+  drawPic(); drawTimeline(); drawRoll(); drawInst(); drawFx(); drawMixer(); drawLuck(); PL.syncGains(); footer();
+}, () => { paintTimeline(); movePic(); paintRoll(); paintInst(); paintFx(); paintLuck(); PL.syncGains(); });
 
 /* ---------- 位置・メーター ---------- */
 let dieKey = '';
@@ -100,8 +103,8 @@ Object.assign(ACT, {
     const b = snapshot(); let t = track();
     if (!t) { ACT.addTr('', document.body); t = track(); } if (!t) return;
     // 音源の名前のままのトラックは、名前も変える
-    if (t.inst.k !== k) { if (t.name === instName(t.inst.k) || t.name === INSTS[t.inst.k].n) t.name = instName(k); t.inst = { k }; }
-    commit(b); if (!PL.playing()) PL.preview(t.id, k === 'drums' ? 38 : /bass/.test(k) ? 40 : 64, 100, 0.5);
+    if (t.inst.k !== k) { if (t.name === kindName(t.inst.k) || t.name === t.inst.n || t.name === INSTS[t.inst.k]?.n) t.name = kindName(k); t.inst = makeInst(k); if (isNew(t.inst)) { S.low = 'inst'; if (S.side) S.side = ''; } }
+    commit(b); if (!PL.playing() && (k !== 'sampler' || t.inst.smp)) PL.preview(t.id, testKey(t), 100, 0.5);
   },
   color: (k: string) => edit(() => { const t = track(); if (t) t.color = +k; }),
   trUp: () => shift(-1), trDown: () => shift(1),
@@ -150,9 +153,9 @@ $('#split').addEventListener('pointerdown', (e) => {
 });
 /* ファイルを置いて開く */
 document.addEventListener('dragover', (e) => e.preventDefault());
-document.addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) await (isVideo(f) ? openVideo(f) : openDrop(f)); });
+document.addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) await (isVideo(f) ? openVideo(f) : isAudio(f) && !(await songInWav(f)) ? loadSample(f, S.low === 'inst' ? undefined : '') : openDrop(f)); });
 
-applyLook(); watchLook(draw); PL.setOnStop(draw); PL.setOnFail((e) => toast('エフェクトを使えません：' + errText(e), true)); initBars(); initTimeline(); initRoll(); initFx(); initLuck(); initPic();
+applyLook(); watchLook(draw); PL.setOnStop(draw); PL.setOnFail((e) => toast('エフェクトを使えません：' + errText(e), true)); initBars(); initTimeline(); initRoll(); initInst(); initFx(); initLuck(); initPic();
 setOnView(() => { paintCuts(); if (S.fxv === 'auto') paintFx(); }); $('#fxcv').addEventListener('wheel', (e) => { if (S.fxv === 'auto') wheel(e); }, { passive: false });
 new ResizeObserver(() => paint()).observe($('#lanebox')); new ResizeObserver(() => paintRoll()).observe($('#roll')); new ResizeObserver(() => paintFx()).observe($('#fxg')); new ResizeObserver(sizeLuck).observe($('#lkm'));
 S.lowH = Math.min(S.lowH, Math.round(innerHeight * 0.42)); S.tr = S.song.tracks[0].id;

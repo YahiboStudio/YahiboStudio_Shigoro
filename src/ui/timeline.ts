@@ -9,7 +9,7 @@ import * as PL from './player';
 import { COLORS, clamp, newTrack, r5, uid, type Clip, type Track } from '../core/model';
 import { carve, clipAt, clipEnd, copyClip, roomAt, songEnd, splitClip, trimLeft } from '../core/edit';
 import { barLen, snap, snapDown, unit } from '../core/time';
-import { isDrum } from '../core/synth';
+import { isDrum } from '../core/inst';
 import { trackGain } from '../core/mixdown';
 
 export const RH = 54;

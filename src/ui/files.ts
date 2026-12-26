@@ -25,13 +25,13 @@ async function sure(): Promise<boolean> {
 export async function save(as = false): Promise<boolean> {
   if (busy) return false; busy = true;
   try {
-    let text = snapshot();
-    if (ref && !as) await H.writeRef(ref, enc(text));
+    let text = snapshot(); const put = () => enc(writeSong(S.song));
+    if (ref && !as) await H.writeRef(ref, put());
     else {
       const o = await H.pickOut(H.safeName(S.song.name), 'shigoro'); if (!o) return false;
       // 名前を付けていない曲は、ファイル名を曲名にする
       if (S.song.name === '無題の曲') { S.song.name = o.name; S.rev++; }
-      text = snapshot(); await o.write(enc(text)); ref = o.ref;
+      text = snapshot(); await o.write(put()); ref = o.ref;
     }
     // 保存している間に変えた分は、保存していない変更として残す
     S.dirty = snapshot() !== text; await autosave(); draw(); toast('保存しました'); return true;

@@ -3,7 +3,7 @@ import type { Song } from './model';
 import { NOTES } from './time';
 import { MAJ, MIN, keyIv, type Key } from './scale';
 import { events } from './mixdown';
-import { isDrum } from './synth';
+import { isDrum } from './inst';
 
 export type { Key };
 /** face さいころの目（曲から読み取ったものは 0）・root 根音（0〜11）・iv 根音からの音程 */

@@ -46,7 +46,7 @@ describe('さいころ', () => {
     expect(nudge(c, newDice(4, 1), 100, C, false)).toEqual(c.notes); const d = { ...newDice(4, 6), seed: 5 }, L = nudge(c, d, 60, C, false); expect(L).not.toEqual(c.notes); expect(L).toEqual(nudge(c, d, 60, C, false)); L.forEach((n) => { expect(inKey(n.p, C)).toBe(true); expect(n.t).toBeLessThan(4); });
   });
   it('音色：自分で足したエフェクトは残り、さいころの分だけ入れ替わる。保存しても残る', () => {
-    const s = newSong(), t = s.tracks[2]; putSound(t, [1, 1, 3, 2]); const mine = { ...t.fx[0], id: 'mine' }; delete mine.by; t.fx.unshift(mine); putSound(t, [3, 5, 1, 4]); expect(t.fx.map((x) => x.k)).toEqual(['cho', 'sat']); expect(t.inst).toEqual({ k: 'pad', a: 0.02, r: 1.4 }); expect(parseSong(writeSong(s))).toEqual(s);
+    const s = newSong(), t = s.tracks[2]; putSound(t, [1, 1, 3, 2]); const mine = { ...t.fx[0], id: 'mine' }; delete mine.by; t.fx.unshift(mine); putSound(t, [2, 5, 1, 4]); expect(t.fx.map((x) => x.k)).toEqual(['cho', 'sat']); expect(t.inst).toEqual({ k: 'epiano', a: 0.02, r: 1.4 }); expect(parseSong(writeSong(s))).toEqual(s);
   });
 });
 

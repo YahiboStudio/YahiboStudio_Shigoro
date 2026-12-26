@@ -13,7 +13,7 @@ export const S = {
   open: '' as string,
   /** 選んでいるエフェクト・つまみかオートメーションか・動きを見ている項目 */
   fx: '', fxv: 'knob' as 'knob' | 'auto', fxq: '',
-  low: 'roll' as 'roll' | 'fx' | 'mix' | 'dice' | 'wheel' | 'slot' | 'poker' | 'blind', lowH: 362, area: 'tl' as 'tl' | 'roll' | 'fx', side: '' as '' | 'left' | 'right',
+  low: 'roll' as 'roll' | 'inst' | 'fx' | 'mix' | 'dice' | 'wheel' | 'slot' | 'poker' | 'blind', lowH: 362, area: 'tl' as 'tl' | 'roll' | 'fx', side: '' as '' | 'left' | 'right',
   view: { x: 0, ppb: 11 }, roll: { x: 0, ppb: 60, top: 0, rh: 15 },
   grid: '16', snap: true, inScale: false, tool: 'sel' as 'sel' | 'pen', metro: false, dragging: false,
 };

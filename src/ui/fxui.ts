@@ -8,6 +8,7 @@ import { COLORS, clamp, newFx, r5, uid, type Fx, type Pt } from '../core/model';
 import { FX, FXG, fmt, fromPos, toPos, type Param } from '../core/fxdefs';
 import { autoAt, autoVals, known } from '../core/fx';
 import { BLOCK, Chain, eqBands, eqResponse } from '../core/fxdsp';
+import { isDrum } from '../core/inst';
 import { barLen, snap, unit } from '../core/time';
 
 /** 選んでいるトラック（全体なら id は空）のエフェクト */
@@ -173,7 +174,7 @@ Object.assign(ACT, {
     const r = rack(); if (!r) return; const x = await dialog('エフェクトを追加', `<div class="fxgrid">${FXG.map((g) => `<h4>${g}</h4><div class="tiles">${Object.entries(FX).filter(([, d]) => d.g === g).map(([k, d]) => `<button class="tile" value="${k}">${ic(d.ic, 16)}<span>${d.n}</span></button>`).join('')}</div>`).join('')}</div>`, [['', 'キャンセル']], 'wd');
     if (!x || !Object.hasOwn(FX, x.v)) return; const f = newFx(x.v); load();
     // ダッキングのきっかけは、ドラムのトラックを初めに選ぶ
-    if (f.k === 'duck') { const d = S.song.tracks.find((t) => t.inst.k === 'drums' && t.id !== r.id); if (d) f.src = d.id; }
+    if (f.k === 'duck') { const d = S.song.tracks.find((t) => isDrum(t.inst) && t.id !== r.id); if (d) f.src = d.id; }
     edit(() => { rack()?.fx.push(f); S.fx = f.id; S.low = 'fx'; S.fxv = 'knob'; if (S.side) S.side = ''; });
   },
   fxDup: () => edit(() => { const L = rack()?.fx, f = curFx(); if (!L || !f) return; const n = JSON.parse(JSON.stringify(f)) as Fx; n.id = uid(); L.splice(L.indexOf(f) + 1, 0, n); S.fx = n.id; }),

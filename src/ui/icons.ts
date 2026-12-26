@@ -65,6 +65,8 @@ const ICO: Record<string, string> = {
   wide: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 12h7M14 12h7M6 8l-4 4 4 4M18 8l4 4-4 4"/></g>',
   pitch: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M7 20V5M3 9l4-4 4 4M17 4v15M13 15l4 4 4-4"/></g>',
   glit: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 6h8v4h10M3 14h5v4h13M15 6h6M3 10h3"/></g>',
+  pads: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4z"/></g><path d="M13 13h8v8h-8z"/>',
+  wave: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 10v4M7 6v12M11 3v18M15 8v8M19 5v14"/></g>',
   scale: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 20h4v-4h4v-4h4V8h5V4"/></g>',
   toscale: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 6h18M3 12h18M3 18h18"/></g><path d="M5 4h5v4H5zM10 10h5v4h-5zM15 16h5v4h-5z"/>',
   wheel: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.500"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/></g>',

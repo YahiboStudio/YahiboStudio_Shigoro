@@ -4,10 +4,12 @@
 // - 項目を足すときは「なくても動く項目」にし、読むときに初期値を入れる。知らない項目は消さずに残す
 // - 形を変えるときは VERSION を上げ、前の形を読んで直す処理を parseSong に足す
 import { cleanIv } from './scale';
-import { INSTS, type Inst } from './synth';
+import { cleanInst, isNew, smpsOf, type Inst } from './inst';
+import { packSample, sampleOf, unpackSample } from './samples';
 import { FX, defaults } from './fxdefs';
 
-export const VERSION = 1;
+/** 2：シンセ・ドラムマシン・サンプラー。使っていない曲は 1 のまま書くので、前のバージョンでも開ける */
+export const VERSION = 2;
 /** ノート：高さ（0〜127。60 が中央のド）・始まり（クリップの中の拍）・長さ（拍）・強さ（1〜127） */
 export interface Note { p: number; t: number; d: number; v: number }
 /** クリップ：at 位置・len 長さ・off 中身のどこから見せるか（どれも拍） */
@@ -67,6 +69,7 @@ export function parseSong(text: string): Song {
   const o = obj(raw);
   if (o.app !== 'shigoro' || !Array.isArray(o.tracks)) throw new Error('Shigoro の曲ではありません');
   if (num(o.v, 1) > VERSION) throw new Error('新しいバージョンの Shigoro で作られた曲です。Shigoro を更新してください');
+  for (const [i, x] of Object.entries(obj(o.samples))) unpackSample(i, obj(x)); delete o.samples;
   const ids = new Set<string>(), id = (x: unknown): string => { let s = str(x, ''); if (!s || ids.has(s)) s = uid(); ids.add(s); return s; };
   const sg = Array.isArray(o.sig) ? o.sig : [], den = num(sg[1], 4), key = obj(o.key), lp = obj(o.loop), ms = obj(o.master);
   // 知らない種類のエフェクト（新しいバージョンで作ったもの）は、使わずに残す
@@ -89,7 +92,7 @@ export function parseSong(text: string): Song {
       const n = obj(t.inst);
       return {
         ...t, id: id(t.id), name: str(t.name, 'トラック ' + (i + 1)), color: Math.round(num(t.color, i, 0)) % COLORS.length,
-        inst: { ...n, k: str(n.k, 'piano') in INSTS ? str(n.k, 'piano') : 'piano' } as Inst,
+        inst: cleanInst(n),
         vol: num(t.vol, 0, MIN_DB, MAX_DB), pan: num(t.pan, 0, -1, 1), mute: !!t.mute, solo: !!t.solo, fx: fxs(t.fx),
         clips: arr(t.clips).map((c) => ({
           ...c, id: id(c.id), at: num(c.at, 0, 0), len: num(c.len, 4, 0.01), off: num(c.off, 0, 0),
@@ -100,4 +103,8 @@ export function parseSong(text: string): Song {
     master: { ...ms, vol: num(ms.vol, 0, MIN_DB, MAX_DB), fx: fxs(ms.fx) }, loop: { ...lp, on: !!lp.on && b > a, a, b: b > a ? b : a + 16 },
   } as Song;
 }
-export const writeSong = (s: Song): string => JSON.stringify(s);
+/** ファイルに書く形。使っているサンプルの音も入れる */
+export function writeSong(s: Song): string {
+  const I = [...new Set(s.tracks.flatMap((t) => smpsOf(t.inst)))].map((i) => sampleOf(i)).filter((x) => x !== null);
+  return JSON.stringify({ ...s, v: s.tracks.some((t) => isNew(t.inst)) ? 2 : 1, ...(I.length ? { samples: Object.fromEntries(I.map((x) => [x.id, packSample(x)])) } : {}) });
+}

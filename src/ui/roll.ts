@@ -11,9 +11,11 @@ import { clipEnd, quantize, sortNotes } from '../core/edit';
 import { GRIDS, barLen, gridLen, isBlack, noteName, snap, snapDown, unit } from '../core/time';
 import { inKey, stepKey, toKey } from '../core/scale';
 import { drawNudge, nudgeOn } from './nudge';
-import { INSTS, drumOf, isDrum } from '../core/synth';
+import { PADK, isDrum, rowName } from '../core/inst';
+import { roleOf } from '../core/luck';
+import { insHead } from './instui';
 
-const KW = 64, RUL = 20, VH = 58, DR = Object.keys(INSTS.drums.drum || {}).map(Number).sort((a, b) => a - b);
+const KW = 64, RUL = 20, VH = 58, DR = PADK;
 let W = 0, H = 0, rows: number[] = [], shown = '', box: { x0: number; y0: number; x1: number; y1: number } | null = null, board: Note[] = [], keyOn = -1, vel = 100;
 const cur = (): { tr: Track; c: Clip } | null => findClip(S.open);
 const X = (b: number): number => KW + (b - S.roll.x) * S.roll.ppb;
@@ -26,11 +28,11 @@ const sn = (b: number, e: { altKey: boolean }, f = snap): number => (S.snap && !
 const nx = (c: Clip, n: Note): number => c.at + n.t - c.off;
 
 export function drawRoll(): void {
-  const o = cur(), sel = S.notes.size, two = $('#low').clientWidth < 1320;
+  const o = cur(), sel = S.notes.size, two = $('#low').clientWidth < 1400;
   // 道具がタブと並ばない幅では、2 段目に出す
-  const tools = S.low !== 'roll' || !o ? '' :
+  const tools = S.low === 'inst' ? insHead() : S.low !== 'roll' || !o ? '' :
     `<b class="cn">${esc(o.tr.name)}</b><span class="sp"></span>${ib('sel', '選択', 'tool', 'sel', { on: S.tool === 'sel' })}${ib('pen', '鉛筆', 'tool', 'pen', { on: S.tool === 'pen' })}<span class="sp"></span>${ib('magnet', 'グリッドにそろえる', 'snap', '', { on: S.snap })}<select id="grid" title="グリッド" aria-label="グリッド">${GRIDS.map((g) => `<option value="${g[0]}"${g[0] === S.grid ? ' selected' : ''}>${g[1]}</option>`).join('')}</select>${ib('quant', 'クオンタイズ', 'quant')}${isDrum(o.tr.inst) ? '' : ib('scale', 'スケールの音だけを入力', 'inScale', '', { on: S.inScale }) + ib('toscale', 'スケールに合わせる', 'toScale')}${ib('dice', '少し変える', 'nudge', '', { on: nudgeOn() })}<span class="sp"></span>${ib('dup', '複製', 'ntDup', '', { off: !sel })}${ib('trash', '削除', 'ntDel', '', { off: !sel })}<div class="g"></div>${ib('zout', '縮小', 'rzout')}${ib('zin', '拡大', 'rzin')}${ib('fit', '全体を表示', 'rfit')}`;
-  put($('#lowbar'), `<div class="tabs" role="tablist">${[['roll', 'ピアノロール'], ['fx', 'エフェクト'], ['mix', 'ミキサー'], ...TOOLS].map(([v, t, i, job]) => `<button data-a="low" data-v="${v}" data-k="low:${v}" class="${S.low === v ? 'on' : ''}" role="tab" aria-selected="${S.low === v}">${i ? ic(i, 15) : ''}${job ? `<span class="tj">${t}<small>${job}</small></span>` : t}</button>`).join('')}</div>` + (S.low === 'fx' ? fxHead() : isLuck() ? (slim() ? '' : luckHead()) : two ? '' : tools));
+  put($('#lowbar'), `<div class="tabs" role="tablist">${[['roll', 'ピアノロール'], ['inst', '音源'], ['fx', 'エフェクト'], ['mix', 'ミキサー'], ...TOOLS].map(([v, t, i, job]) => `<button data-a="low" data-v="${v}" data-k="low:${v}" class="${S.low === v ? 'on' : ''}" role="tab" aria-selected="${S.low === v}">${i ? ic(i, 15) : ''}${job ? `<span class="tj">${t}<small>${job}</small></span>` : t}</button>`).join('')}</div>` + (S.low === 'fx' ? fxHead() : isLuck() ? (slim() ? '' : luckHead()) : two ? '' : tools));
   const rb = $('#rbar'); rb.hidden = !two || !tools; put(rb, two ? tools : '');
   $('#roll').hidden = S.low !== 'roll'; $('#mixer').hidden = S.low !== 'mix';
   drawNudge(); if (S.low === 'roll') paintRoll();
@@ -38,7 +40,7 @@ export function drawRoll(): void {
 function fit(o: { tr: Track; c: Clip }): void {
   const r = S.roll; r.ppb = clamp((W - KW - 12) / o.c.len, 4, 400); r.x = o.c.at;
   if (isDrum(o.tr.inst)) { r.rh = clamp(Math.floor((H - RUL - VH) / rows.length), 15, 26); r.top = 0; return; }
-  r.rh = 15; const P = o.c.notes.map((n) => n.p), mid = P.length ? (Math.min(...P) + Math.max(...P)) / 2 : o.tr.inst.k === 'bass' || o.tr.inst.k === 'sbass' ? 40 : 64;
+  r.rh = 15; const P = o.c.notes.map((n) => n.p), mid = P.length ? (Math.min(...P) + Math.max(...P)) / 2 : roleOf(o.tr) === 'bass' ? 40 : 64;
   r.top = (127 - mid) * r.rh - (H - RUL - VH) / 2;
 }
 export function paintRoll(): void {
@@ -79,7 +81,7 @@ export function paintRoll(): void {
   g.save(); g.beginPath(); g.rect(0, RUL, KW, bot - RUL); g.clip();
   rows.forEach((p, i) => {
     const y = RUL + i * r.rh - r.top; if (y > bot || y + r.rh < RUL) return; const on = keyOn === p;
-    if (dr) { g.fillStyle = on ? col : C.bg2; g.fillRect(0, y, KW - 1, r.rh - 1); g.fillStyle = on ? '#141414' : C.tx2; g.fillText(drumOf(p)?.n || noteName(p), 4, y + r.rh / 2, KW - 8); return; }
+    if (dr) { g.fillStyle = on ? col : C.bg2; g.fillRect(0, y, KW - 1, r.rh - 1); g.fillStyle = on ? '#141414' : C.tx2; g.fillText(rowName(tr.inst, p) || noteName(p), 4, y + r.rh / 2, KW - 8); return; }
     const b = isBlack(p); g.fillStyle = on ? col : b ? C.keyb : C.key; g.fillRect(0, y, KW - 1, r.rh - (b ? 0 : 1)); if (b) { g.fillStyle = C.key; g.fillRect(KW * 0.62, y, KW * 0.38 - 1, r.rh); g.fillStyle = '#a8a8a8'; g.fillRect(KW * 0.62, y + r.rh / 2, KW * 0.38 - 1, 1); }
     if (p % 12 === 0) { g.fillStyle = '#4c4c4c'; g.fillText(noteName(p), KW - 23, y + r.rh / 2); }
   });

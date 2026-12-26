@@ -5,7 +5,7 @@ import { S, draw, edit, findClip } from './state';
 import { die } from './luckui';
 import { clamp, type Clip, type Note } from '../core/model';
 import { sortNotes } from '../core/edit';
-import { isDrum } from '../core/synth';
+import { isDrum } from '../core/inst';
 import * as K from '../core/luck';
 
 let on = false, d: K.Dice = { ...K.newDice(4), f: [3, 2, 4, 2] }, amt = 50;

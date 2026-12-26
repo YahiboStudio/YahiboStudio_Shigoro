@@ -3,7 +3,8 @@
 import { COLORS, clamp, newFx, newTrack, r5, uid, type Clip, type Fx, type Note, type Song, type Track } from './model';
 import { carve, sortNotes } from './edit';
 import { withScale } from './scale';
-import { isDrum, type Inst } from './synth';
+import { isDrum, type Inst } from './inst';
+import { kitInst, synInst } from './presets';
 import { bassPitch, chordOf, mod, scale, shift, stepAt, tones, voicing, type Chord, type Key, type Step } from './theory';
 
 export type Role = 'drums' | 'bass' | 'chord' | 'mel';
@@ -208,13 +209,15 @@ export function slotParts(s: Slot, P: Step[], k: Key, bar: number): Part[] {
 }
 
 /* ---------- 丁半：音色の案 ---------- */
-const INS: Record<'drums' | 'bass' | 'chord' | 'mel', string[]> = { drums: Array(6).fill('drums'), bass: ['bass', 'sbass', 'bass', 'sbass', 'organ', 'guitar'], chord: ['piano', 'epiano', 'pad', 'organ', 'strings', 'guitar'], mel: ['lead', 'flute', 'bell', 'mallet', 'brass', 'guitar'] };
+/** 目ごとの音源。: のあとはシンセ・ドラムマシンのプリセット */
+const INS: Record<'drums' | 'bass' | 'chord' | 'mel', string[]> = { drums: ['drums', 'kit:e808', 'kit:house', 'kit:hip', 'kit:lofi', 'kit:std'], bass: ['bass', 'sbass', 'synth:sub', 'synth:reese', 'synth:acid', 'synth:fmb'], chord: ['piano', 'epiano', 'synth:warm', 'synth:pluck', 'strings', 'synth:fmep'], mel: ['lead', 'flute', 'bell', 'synth:saw', 'synth:glass', 'synth:sq'] };
 export const ENV: [string, number, number][] = [['そのまま', 0, 0], ['短い', 0.002, 0.05], ['少し短い', 0.004, 0.15], ['やわらかい', 0.06, 0.5], ['長い', 0.02, 1.4], ['ゆっくり', 0.4, 1.8]];
 type FX1 = [string, string, Record<string, number>];
 export const SPACE: FX1[] = [['なし', '', {}], ['ルーム', 'rev', { ty: 0, dc: 0.6, mx: 22 }], ['ホール', 'rev', { ty: 1, dc: 2.6, mx: 28 }], ['プレート', 'rev', { ty: 2, dc: 1.6, mx: 26 }], ['ディレイ', 'dly', { sy: 5, fb: 35, mx: 24 }], ['左右のディレイ', 'dly', { sy: 6, fb: 45, pp: 1, mx: 26 }]];
 export const TINT: FX1[] = [['なし', '', {}], ['コーラス', 'cho', { mx: 40 }], ['フェイザー', 'phas', { sy: 1, mx: 45 }], ['サチュレーター', 'sat', { dr: 12 }], ['揺れるフィルター', 'filt', { f: 1400, dp: 1.4, sy: 4, q: 35 }], ['ビットクラッシャー', 'crush', { bt: 7, sr: 9000, mx: 60 }]];
 export function soundOf(f: number[], role: Role, inst: Inst): { inst: Inst; fx: Fx[] } {
-  const k = INS[role][f[0] - 1], [, a, r] = ENV[f[1] - 1], n: Inst = { k }; if (inst.oct) n.oct = inst.oct; if (a && role !== 'drums') { n.a = a; n.r = r; }
+  const k = INS[role][f[0] - 1], [, a, r] = ENV[f[1] - 1], [q, id] = k.split(':'), n: Inst = q === 'synth' ? (synInst(id) as Inst) : q === 'kit' ? kitInst(id) : { k: q };
+  if (q === 'synth') { if (inst.oct) n.p = { ...n.p, oc: clamp((n.p?.oc || 0) + inst.oct, -3, 3) }; if (a) n.p = { ...n.p, a: a * 1000, r: r * 1000 }; } else if (q !== 'kit') { if (inst.oct) n.oct = inst.oct; if (a && role !== 'drums') { n.a = a; n.r = r; } }
   const mk = ([, q, p]: FX1): Fx[] => { if (!q) return []; const x = newFx(q); x.p = { ...x.p, ...p }; x.by = 'dice'; return [x]; }; return { inst: n, fx: [...mk(TINT[f[3] - 1]), ...mk(SPACE[f[2] - 1])] };
 }
 /** 前に案として足したエフェクトだけを入れ替える。自分で足したものは残す */
@@ -287,7 +290,7 @@ function looped(c: Src['clips'][number], len: number): Note[] {
 
 /* ---------- 曲に入れる ---------- */
 /** トラックの役割。名前と音源から決める */
-export function roleOf(t: Track): Role { return isDrum(t.inst) ? 'drums' : /bass/.test(t.inst.k) || /ベース/.test(t.name) ? 'bass' : /メロ|リード/.test(t.name) || (!/コード/.test(t.name) && /lead|flute|bell|mallet|brass/.test(t.inst.k)) ? 'mel' : 'chord'; }
+export function roleOf(t: Track): Role { return isDrum(t.inst) ? 'drums' : /bass/.test(t.inst.k) || t.inst.ro === 'bass' || /ベース/.test(t.name) ? 'bass' : /メロ|リード/.test(t.name) || (!/コード/.test(t.name) && (/lead|flute|bell|mallet|brass/.test(t.inst.k) || t.inst.ro === 'mel')) ? 'mel' : 'chord'; }
 export const roleTrack = (s: Song, r: Role, id = ''): Track | undefined => s.tracks.find((t) => t.id === id) || s.tracks.find((t) => roleOf(t) === r);
 /** s を書き換えて、at 拍から parts を置く。重なる所は置き換える。足りないトラックは作る */
 export function apply(s: Song, at: number, parts: Part[], to: Partial<Record<Role, string>> = {}, secs: Sec[] = [], clear: string[] = []): { clips: string[]; tracks: string[] } {

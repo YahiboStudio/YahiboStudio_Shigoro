@@ -1,7 +1,9 @@
 // 再生。鳴らす音の一覧（core/mixdown.ts）から、少し先までを Web Audio の時計に並べる。
 // 毎回「いま鳴るはずの音」と「並べた音」を比べて差だけを直すので、再生しながら編集できる
-import { events, dbLin, NoteCache, trackGain, type Ev } from '../core/mixdown';
-import { isDrum } from '../core/synth';
+import { sampleOf } from '../core/samples';
+import type { Ask } from './notework';
+import { events, dbLin, NoteCache, trackGain, type Ev, type Snd } from '../core/mixdown';
+import { isDrum, isNew, live, only, smpsOf } from '../core/inst';
 import { songEnd } from '../core/edit';
 import { barLen, toSec, unit } from '../core/time';
 import { autoVals, keysOf, known, specs } from '../core/fx';
@@ -124,7 +126,19 @@ function start(buf: AudioBuffer, at: number, off: number, to: AudioNode, k: stri
   if (off > 0) { g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(1, at + 0.004); }
   const v = { key, src, g }; voices.set(k, v); src.onended = () => { g.disconnect(); if (voices.get(k) === v) voices.delete(k); }; src.start(at, off);
 }
-function toBuf(e: Pick<Ev, 'inst' | 'p' | 'v' | 'd'>): AudioBuffer { const [L, R] = cache.get(e), b = (ctx as AudioContext).createBuffer(2, L.length, cache.sr); b.copyToChannel(L as Float32Array<ArrayBuffer>, 0); b.copyToChannel(R as Float32Array<ArrayBuffer>, 1); return b; }
+/* 重い音（シンセなど）は、少し先の分を別の所で作っておく。間に合わないときは、その場で作る */
+let wk: Worker | null | undefined; const asked = new Set<string>(), given = new Set<string>();
+function ask(e: Ev, k: string): void {
+  if (asked.has(k) || asked.size > 24) return;
+  if (wk === undefined) try {
+    const w = new Worker(new URL('./notework.ts', import.meta.url), { type: 'module' }); wk = w;
+    w.onmessage = ({ data }: MessageEvent<{ k: string; r: [Float32Array, Float32Array] }>) => { asked.delete(data.k); cache.put(data.k, data.r); }; w.onerror = () => { wk = null; asked.clear(); };
+  } catch { wk = null; }
+  if (!wk) return; const p = (m: Ask): void => (wk as Worker).postMessage(m);
+  for (const i of smpsOf(e.inst)) if (!given.has(i)) { const s = sampleOf(i); if (s) { given.add(i); p({ smp: { id: i, name: s.name, sr: s.sr, ch: s.ch } }); } }
+  asked.add(k); p({ k, e: { inst: e.inst, p: e.p, v: e.v, d: e.d, from: e.from, cut: e.cut }, sr: cache.sr });
+}
+function toBuf(e: Snd): AudioBuffer { const [L, R] = cache.get(e), b = (ctx as AudioContext).createBuffer(2, L.length, cache.sr); b.copyToChannel(L as Float32Array<ArrayBuffer>, 0); b.copyToChannel(R as Float32Array<ArrayBuffer>, 1); return b; }
 
 function refresh(): void {
   const s = S.song, l = s.loop, k = `${s.bpm}|${s.sig}|${l.on}|${l.a}|${l.b}`;
@@ -148,10 +162,11 @@ function tick(): void {
   automate(now, now + ahead);
   const t0 = performance.now();
   for (let k = p.pass; k <= q.pass; k++) for (const e of k ? again : first) {
-    const at = when(k, e.t); if (at > now + ahead) break;
+    const at = when(k, e.t); if (at > now + 3) break; const nw = isNew(e.inst); if (at > now + ahead && !nw) continue;
     const drum = isDrum(e.inst); if (drum ? at < now - 0.03 : at + e.d < now + 0.01) continue;
     // 前の位置からの再生では、始めた位置より前の打楽器を鳴らさない
     const id = k + '|' + e.key; if (voices.has(id) || (drum && k === 0 && e.t < toSec(an.b, S.song.bpm) - 1e-4)) continue;
+    if (nw) { const q = cache.id(e); if (!cache.has(q)) { ask(e, q); if (at > now + (wk ? 0.07 : ahead)) continue; } else if (at > now + ahead) continue; }
     const b = toBuf(e), c = Math.max(at, ctx.currentTime + 0.003), off = c - at; if (off < b.duration) start(b, c, off > 0.0005 ? off : 0, chain(e.tr).in, id, e.key);
     // 音を作りすぎて画面を止めない。すぐに鳴らす音は必ず作る
     if (performance.now() - t0 > 24 && at > now + 0.08) break;
@@ -204,7 +219,7 @@ export function preview(id: string, p: number, v = 100, d = 0.35): void {
   const t = track(id), x = init(); if (!t) return; if (x.state !== 'running') void x.resume();
   if (tap) kill('tap', tap);
   if (rev !== S.rev && !on) gains();
-  start(toBuf({ inst: t.inst, p, v, d }), x.currentTime + 0.003, 0, chain(id).in, 'tap', ''); tap = voices.get('tap') || null;
+  start(toBuf({ inst: only(live(t.inst, S.song.bpm), p), p, v, d }), x.currentTime + 0.003, 0, chain(id).in, 'tap', ''); tap = voices.get('tap') || null;
 }
 const buf = new Float32Array(4096);
 const peak = (a: AnalyserNode): number => { const b = buf.subarray(0, a.fftSize > 2048 ? 2048 : a.fftSize); a.getFloatTimeDomainData(b); let m = 0; for (let i = 0; i < b.length; i++) m = Math.max(m, Math.abs(b[i])); return m; };

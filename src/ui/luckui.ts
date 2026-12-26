@@ -4,7 +4,7 @@ import { $, ACT, bar, errText, esc, fitCanvas, ib, put, toast, type Bar } from '
 import { S, draw, edit, findClip, putSong, selClips, snapshot, track } from './state';
 import { ic } from './icons';
 import { C, still } from './look';
-import { GROUPS, instName } from './insts';
+import { PICKS, instName, makeInst } from './insts';
 import * as PL from './player';
 import { wrap } from './exporter';
 import { COLORS, clamp, parseSong, r5, type Song } from '../core/model';
@@ -13,7 +13,8 @@ import { mixdown } from '../core/mixdown';
 import { songEnd } from '../core/edit';
 import { known } from '../core/fx';
 import { FX } from '../core/fxdefs';
-import { INSTS, drumOf, isDrum } from '../core/synth';
+import { INSTS, drumOf } from '../core/synth';
+import { isDrum, isNew } from '../core/inst';
 import { chordName, degree, fillSteps, readChords, type Step } from '../core/theory';
 import * as K from '../core/luck';
 import { scaleName, withScale } from '../core/scale';
@@ -190,7 +191,7 @@ interface Run { ord: number[]; pk: number[]; i: number; side: number; names: str
 let run: Run | null = null, mem = '';
 type Case = { name: string; do: (s: Song) => void };
 const allFx = (): [string, string][] => [...S.song.tracks.map((t) => [t.name, t.fx] as const), ['全体', S.song.master.fx] as const].flatMap(([n, F]) => known(F).map((f) => [f.id, `${n}：${FX[f.k].n}`] as [string, string]));
-const soundName = (f: number[], t: Song['tracks'][number]): string => { const r = K.roleOf(t), d = r === 'drums'; return [d ? 'ドラム' : instName(K.soundOf(f, r, t.inst).inst.k), ...(d || f[1] < 2 ? [] : [K.ENV[f[1] - 1][0]]), ...[K.SPACE[f[2] - 1], K.TINT[f[3] - 1]].filter((x) => x[1]).map((x) => x[0])].join('・'); };
+const soundName = (f: number[], t: Song['tracks'][number]): string => { const r = K.roleOf(t), d = r === 'drums'; return [instName(K.soundOf(f, r, t.inst).inst), ...(d || f[1] < 2 ? [] : [K.ENV[f[1] - 1][0]]), ...[K.SPACE[f[2] - 1], K.TINT[f[3] - 1]].filter((x) => x[1]).map((x) => x[0])].join('・'); };
 /** 音色の案を振る。2 つの案が同じにならないようにする */
 function dealSound(): void { const n = (): number[] => K.rollPlain(K.newDice(4), Math.floor(Math.random() * K.SEEDS)).f, b = L.blind, t = track(); b.a = n(); do b.b = n(); while (t && soundName(b.a, t) === soundName(b.b, t)); }
 function cases(): [Case, Case] | null {
@@ -199,7 +200,7 @@ function cases(): [Case, Case] | null {
   if (b.kind === 'mem') return mem ? [{ name: '覚えた状態', do: (s) => { const m = JSON.parse(mem) as Song; for (const k of Object.keys(s)) delete (s as unknown as Record<string, unknown>)[k]; Object.assign(s, m); } }, { name: '今の状態', do: () => {} }] : null;
   if (!t) return null; const on = (f: (x: Song['tracks'][number]) => void) => (s: Song) => { const x = s.tracks.find((y) => y.id === t.id); if (x) f(x); };
   if (b.kind === 'inst') {
-    if (b.how === 'pick') return isDrum(t.inst) ? null : [{ name: instName(t.inst.k), do: () => {} }, { name: instName(b.inst), do: on((x) => { x.inst = { ...(x.inst.oct ? { oct: x.inst.oct } : {}), k: b.inst }; }) }];
+    if (b.how === 'pick') return isDrum(t.inst) ? null : [{ name: instName(t.inst), do: () => {} }, { name: instName(makeInst(b.inst)), do: on((x) => { const i = makeInst(b.inst); x.inst = { ...(x.inst.oct && !isNew(i) ? { oct: x.inst.oct } : {}), ...i }; }) }];
     const c = (f: number[]): Case => ({ name: soundName(f, t), do: on((x) => K.putSound(x, f)) }); return [b.how === 'one' ? { name: '今の音色', do: () => {} } : c(b.a), c(b.b)];
   }
   return [{ name: '今の音量', do: () => {} }, { name: `${b.db > 0 ? '+' : '−'}${Math.abs(b.db)} dB`, do: on((x) => { x.vol = clamp(Math.round((x.vol + b.db) * 10) / 10, -60, 6); }) }];
@@ -224,7 +225,7 @@ function blindBody(): string {
     const n = run.ord.length, k = run.pk.filter((x) => x === 1).length, w = k * 2 > n ? 1 : k * 2 < n ? 0 : -1, z = Math.max(k, n - k);
     mid = `<div class="vis res"><h3>${w < 0 ? '引き分け' : `案 ${w + 1}「${esc(run.names[w])}」`}</h3><p>${n} 回中 ${z} 回選びました${w < 0 ? '' : chance(n, z) < 0.1 ? '。はっきりした差があります' : '。差は小さめです'}</p><div class="rs">${run.pk.map((x, i) => `<span class="${x === w ? 'on' : ''}">${i + 1}<b>案 ${x + 1}</b></span>`).join('')}</div><div class="rowb">${run.names.map((x, i) => `<button class="${i === w ? 'go' : 'b'}" data-a="lkUse" data-v="${i}" data-k="lkUse:${i}">案 ${i + 1}「${esc(x)}」にする</button>`).join('')}</div></div>`;
   } else mid = `<div class="vis chs">${['丁', '半'].map((x, i) => { const on = !!run && !run.busy && run.side === i; return `<div class="ch ${on ? 'on' : ''}"><button class="chb" data-a="lkSide" data-v="${i}" data-k="lkSide:${i}"${run && !run.busy ? '' : ' disabled'} aria-pressed="${on}" aria-label="${x}を聞く"><span class="kj">${x}</span><small>${ic(on ? 'mix' : 'play', 14)}${run?.busy ? '準備中…' : on ? '再生中' : '聞く'}</small><i class="pr"><i></i></i></button><button class="${on ? 'go' : 'b'}" data-a="lkPick" data-v="${i}" data-k="lkPick:${i}"${run && !run.busy ? '' : ' disabled'}>${x}にする</button></div>`; }).join('')}</div>`;
-  const what = b.kind === 'fx' ? (allFx().length ? sel('b:fx', 'エフェクト', b.fx, allFx()) : '<div class="n">エフェクトがありません</div>') : b.kind === 'mem' ? `<div class="rowb"><button class="b" data-a="lkMem" data-k="lkMem">今の状態を覚える</button><span class="n" style="align-self:center">${mem ? '覚えています' : ''}</span></div>` : sel('tr', 'トラック', S.tr, S.song.tracks.map((x) => [x.id, x.name])) + (b.kind === 'inst' ? `<h4>案</h4>${seg('lkHow', b.how, [['one', '今と新しい案'], ['two', '新しい案 2 つ'], ['pick', '音源を選択']], '案')}` + (b.how !== 'pick' ? '<div class="rowb" style="margin:6px 0"><button class="b" data-a="lkDeal" data-k="lkDeal">案を振る</button></div>' : '') + (b.how === 'pick' ? sel('b:inst', '案 2 の音源', b.inst, GROUPS.slice(1).flatMap(([, G]) => G.map(([k]) => [k, instName(k)] as [string, string]))) : '') : bb('b.db'));
+  const what = b.kind === 'fx' ? (allFx().length ? sel('b:fx', 'エフェクト', b.fx, allFx()) : '<div class="n">エフェクトがありません</div>') : b.kind === 'mem' ? `<div class="rowb"><button class="b" data-a="lkMem" data-k="lkMem">今の状態を覚える</button><span class="n" style="align-self:center">${mem ? '覚えています' : ''}</span></div>` : sel('tr', 'トラック', S.tr, S.song.tracks.map((x) => [x.id, x.name])) + (b.kind === 'inst' ? `<h4>案</h4>${seg('lkHow', b.how, [['one', '今と新しい案'], ['two', '新しい案 2 つ'], ['pick', '音源を選択']], '案')}` + (b.how !== 'pick' ? '<div class="rowb" style="margin:6px 0"><button class="b" data-a="lkDeal" data-k="lkDeal">案を振る</button></div>' : '') + (b.how === 'pick' ? sel('b:inst', '案 2 の音源', b.inst, PICKS) : '') : bb('b.db'));
   return `${big('cup', run ? (done ? 'もう一度' : 'やめる') : '伏せる')}${mid}<div class="side"${dis}><h4>比べるもの</h4>${seg('lkKind', b.kind, [['fx', 'エフェクト'], ['inst', '音色'], ['mix', '音量'], ['mem', '前の状態']], '比べるもの')}<div class="gap"></div>${what}${c ? `<div class="ob"><span>案 1</span><span class="pg">${esc(c[0].name)}</span></div><div class="ob"><span>案 2</span><span class="pg">${esc(c[1].name)}</span></div>` : ''}<h4>聞き方</h4>${sel('b:range', '範囲', b.range, ranges().map((x) => [x[0], x[1]]))}${bb('b.n')}${run && !run.busy ? `<div class="ob"><span>そろえた音量</span><span class="pg">${run.lu.toFixed(1).replace('-', '−')} LUFS</span></div>` : ''}</div>`;
 }
 let was = '', saved = '', grown = false, thin = false;

@@ -1,29 +1,44 @@
 // 鳴らす音の一覧と、書き出しの音。再生（ui/player.ts）と書き出しは、同じ一覧・同じ音・同じ音量の計算を使う
 import { MIN_DB, type Fx, type Song, type Track } from './model';
-import { addNote, isDrum, noteTail, type Inst } from './synth';
+import { isDrum, isNew, live, noteTail, only, padOf, renderNote, type Inst } from './inst';
 import { songEnd } from './edit';
 import { toSec } from './time';
 import { BLOCK, Chain } from './fxdsp';
 import { autoVals, fxTail, keysOf, known, specs, usable } from './fx';
 
 /** 鳴らす音 1 つ。t・d は秒、end は余韻を含む終わり（秒）。key は同じ音かどうかの印 */
-export interface Ev { key: string; tr: string; inst: Inst; p: number; v: number; t: number; d: number; end: number }
+export interface Ev { key: string; tr: string; inst: Inst; p: number; v: number; t: number; d: number; end: number; from?: number; cut?: number }
 
 /** 曲の a〜b 拍で鳴り始める音の一覧（時刻の順）。クリップと範囲の外は切る。a より前から続く音は a から鳴らす */
 export function events(s: Song, a = 0, b = Infinity): Ev[] {
   const out: Ev[] = [], seen = new Map<string, number>();
   for (const tr of s.tracks) {
-    const dr = isDrum(tr.inst), ik = tr.id + JSON.stringify(tr.inst);
+    const dr = isDrum(tr.inst), nw = isNew(tr.inst), li = live(tr.inst, s.bpm), kit = tr.inst.k === 'kit', M = new Map<number, [Inst, string]>(), from = out.length;
+    const of = (p: number): [Inst, string] => { const q = kit ? p : -1; let r = M.get(q); if (!r) { const i = only(li, p); M.set(q, (r = [i, tr.id + JSON.stringify(i)])); } return r; };
     for (const c of tr.clips) for (const n of c.notes) {
       const x0 = c.at + n.t - c.off, x = Math.max(x0, c.at, a), y = Math.min(c.at + n.t - c.off + n.d, c.at + c.len, b);
       // 打楽器は鳴り始めだけで決まるので、途中からは鳴らさない
       if (y - x < 1e-4 || (dr && x0 < x - 1e-4)) continue;
-      const t = toSec(x, s.bpm), d = toSec(y - x, s.bpm), k = `${ik}|${n.p}|${n.v}|${t.toFixed(5)}|${dr ? 0 : d.toFixed(5)}`, q = seen.get(k) || 0;
+      const t = toSec(x, s.bpm), d = toSec(y - x, s.bpm), [inst, ik] = of(n.p), k = `${ik}|${n.p}|${n.v}|${t.toFixed(5)}|${dr ? 0 : d.toFixed(5)}`, q = seen.get(k) || 0;
       seen.set(k, q + 1);
-      out.push({ key: k + '|' + q, tr: tr.id, inst: tr.inst, p: n.p, v: n.v, t, d, end: t + noteTail(tr.inst, n.p, d) });
+      out.push({ key: k + '|' + q, tr: tr.id, inst, p: n.p, v: n.v, t, d, end: t + noteTail(inst, n.p, d) });
     }
+    if (nw && (kit || li.p?.mo)) out.splice(from, Infinity, ...single(out.slice(from), li));
   }
   return out.sort((p, q) => p.t - q.t);
+}
+
+/** 1 音だけ鳴る音源・ドラムの同じグループ：次の音が鳴ったら、前の音を止める */
+function single(L: Ev[], i: Inst): Ev[] {
+  const last = new Map<number, Ev>(), out: Ev[] = [], kit = i.k === 'kit'; L.sort((p, q) => p.t - q.t || p.p - q.p);
+  for (const e of L) {
+    const g = kit ? padOf(i, e.p)?.p.ch || 0 : 1, l = g ? last.get(g) : undefined; if (g) last.set(g, e); out.push(e); if (!l) continue;
+    // 同時に鳴る音は、高い方だけにする
+    if (e.t - l.t < 1e-3) { if (!kit) { out.splice(out.indexOf(l), 1); if (l.from != null) e.from = l.from; } continue; }
+    if (!kit && l.t + l.d > e.t - 0.03) e.from = l.p;
+    if (l.end > e.t) { l.cut = e.t - l.t; l.end = e.t + 0.006; if (!kit) l.d = Math.min(l.d, l.cut); }
+  }
+  for (const e of out) { if (e.cut != null) e.key += '|c' + e.cut.toFixed(5); if (e.from != null) e.key += '|f' + e.from; } return out;
 }
 
 export const dbLin = (db: number): number => (db <= MIN_DB ? 0 : Math.pow(10, db / 20));
@@ -35,19 +50,22 @@ export function trackGain(s: Song, t: Track): [number, number] {
   return [g * Math.min(1, 1 - t.pan), g * Math.min(1, 1 + t.pan)];
 }
 
-/** 音 1 つの波形。同じ高さ・強さ・長さの音は使い回す（合計 120 秒ぶんまで。古いものから捨てる） */
+export type Snd = Pick<Ev, 'inst' | 'p' | 'v' | 'd' | 'from' | 'cut'>;
+/** 音 1 つの波形。同じ高さ・強さ・長さの音は使い回す（合計 180 秒ぶんまで。古いものから捨てる） */
 export class NoteCache {
   private m = new Map<string, [Float32Array, Float32Array]>();
   private n = 0;
   constructor(readonly sr: number) {}
-  get(e: Pick<Ev, 'inst' | 'p' | 'v' | 'd'>): [Float32Array, Float32Array] {
-    const len = Math.round(e.d * this.sr), k = `${JSON.stringify(e.inst)}|${e.p}|${e.v}|${isDrum(e.inst) ? 0 : len}`, h = this.m.get(k);
+  id(e: Snd): string { return `${JSON.stringify(e.inst)}|${e.p}|${e.v}|${isDrum(e.inst) ? 0 : Math.round(e.d * this.sr)}|${e.cut ?? ''}|${e.from ?? ''}`; }
+  has(k: string): boolean { return this.m.has(k); }
+  get(e: Snd): [Float32Array, Float32Array] {
+    const k = this.id(e), h = this.m.get(k);
     if (h) { this.m.delete(k); this.m.set(k, h); return h; }
-    const n = Math.max(1, Math.ceil(noteTail(e.inst, e.p, e.d) * this.sr)), L = new Float32Array(n), R = new Float32Array(n);
-    addNote(e.inst, e.p, e.v, e.d, 0, 0, L, R, n, this.sr);
-    const r: [Float32Array, Float32Array] = [L, R];
-    this.m.set(k, r); this.n += n;
-    for (const [q, x] of this.m) { if (this.n <= this.sr * 120 || q === k) break; this.m.delete(q); this.n -= x[0].length; }
+    return this.put(k, renderNote(e.inst, e, this.sr));
+  }
+  put(k: string, r: [Float32Array, Float32Array]): [Float32Array, Float32Array] {
+    if (this.m.has(k)) return r; this.m.set(k, r); this.n += r[0].length;
+    for (const [q, x] of this.m) { if (this.n <= this.sr * 180 || q === k) break; this.m.delete(q); this.n -= x[0].length; }
     return r;
   }
 }
